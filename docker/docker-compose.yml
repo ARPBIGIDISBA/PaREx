@@ -1,0 +1,21 @@
+# Desde PaREX/docker:
+#   docker compose build                       # Ubuntu 24.04
+#   UBUNTU_VERSION=26.04 docker compose build  # otra versión
+#   docker compose run --rm parex              # consola dentro del contenedor
+#   docker compose run --rm parex python3 parex.py PROYECTO resistome
+# Rutas del host (por defecto, repos hermanos de PaREX): PROJECTS_DIR, DATABASES_DIR.
+services:
+  parex:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        UBUNTU_VERSION: ${UBUNTU_VERSION:-24.04}
+    image: parex:${UBUNTU_VERSION:-24.04}
+    platform: linux/amd64
+    user: "${PAREX_UID:-1000}:${PAREX_GID:-1000}"
+    stdin_open: true
+    tty: true
+    volumes:
+      - ${PROJECTS_DIR:-../../Projects}:/data/Projects
+      - ${DATABASES_DIR:-../../parex-databases}:/data/PaREX-databases:ro

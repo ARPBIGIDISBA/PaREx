@@ -1,0 +1,8 @@
+.git
+**/__pycache__
+programs_scripts/configs/*.json
+venv*
+CLAUDE.md
+claude.md
+docs/claude
+.claude

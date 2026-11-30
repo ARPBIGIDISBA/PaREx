@@ -37,6 +37,45 @@ The *Pa*REx databases are hosted in a separate repository:[parex-databases](http
    cd parex
    ```
 
+## Installation with Docker (Windows, macOS and Linux)
+
+The Docker image bundles *Pa*REx, Python and all third-party tools (Trimmomatic, SPAdes, ResFinder/KMA, Snippy, MLST, BLAST), so `install.sh` and the steps below are not needed. The *Pa*REx databases and your projects stay on your computer and are mounted into the container.
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (on Windows, with the WSL 2 backend). In *Settings → Resources*, give Docker at least 16 GB of RAM (32 GB recommended) and 4 or more CPUs; SPAdes is the most memory-hungry step.
+
+2. Clone *Pa*REx and the databases side by side, and create a `Projects` folder next to them:
+
+   ```
+   your-folder/
+   ├── parex/
+   ├── parex-databases/
+   └── Projects/
+   ```
+
+3. Build the image (the first build takes several minutes):
+
+   ```bash
+   cd parex/docker
+   docker compose build
+   ```
+
+4. Open a shell inside the container and run *Pa*REx as usual:
+
+   ```bash
+   docker compose run --rm parex
+   python3 parex.py PROJECT_NAME create_project
+   python3 parex.py PROJECT_NAME resistome
+   ```
+
+   Inside the container, projects are in `/data/Projects` and the databases in `/data/PaREX-databases`. Results are written to your local `Projects` folder, so they are available outside the container.
+
+Notes:
+- If your folders are elsewhere or named differently, set `PROJECTS_DIR` and `DATABASES_DIR` before running `docker compose`, e.g. `PROJECTS_DIR=/path/to/Projects DATABASES_DIR=/path/to/parex-databases docker compose run --rm parex`.
+- On Linux, files are created with UID/GID 1000; set `PAREX_UID` and `PAREX_GID` to your own (`id -u`, `id -g`) if they differ.
+- On Apple Silicon Macs (M1/M2/M3…) the image runs under amd64 emulation: it works, but assembly is slower.
+- The container configuration is generated from `programs_scripts/configs/samples/*.json.sample` at build time. To set threads and memory, edit `SPAdes.json.sample` (add `"-t", "8", "-m", "16"` to `SPADES_OPTIONS`) or `snippy.json.sample` (`"--cpus", "8", "--ram", "16"`) and rebuild.
+- Tests: `docker compose run --rm parex python3 -m pytest`.
+
 ## Installation guide of third-party bioinformatic tools
 
 *Pa*REx includes an `install.sh` script to facilitate installation of tested third-party tools and databases.
