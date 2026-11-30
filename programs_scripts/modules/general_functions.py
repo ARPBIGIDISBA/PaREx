@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
 
@@ -82,29 +83,48 @@ def read_args(project_name, config):
         sys.exit(1)
 
     
+def run_parallel(func, items, jobs=1):
+    """Apply func to each item and return the results in input order.
+
+    jobs > 1 runs the items in a thread pool: the heavy work of every step is an external
+    process (BLAST, resfinder, mlst...), so threads are enough and share the caller's state.
+    An item whose func raises is logged and gives None, so one bad sample does not stop the rest.
+    """
+    items = list(items)
+    jobs = max(1, int(jobs or 1))
+
+    def safe(item):
+        try:
+            return func(item)
+        except Exception:
+            logger.exception("Failed processing %s", str(item).strip())
+            return None
+
+    if jobs == 1 or len(items) < 2:
+        return [safe(item) for item in items]
+    logger.info("Processing %d samples with %d parallel jobs", len(items), jobs)
+    with ThreadPoolExecutor(max_workers=jobs) as executor:
+        return list(executor.map(safe, items))
+
+
 # Execute a command and log the output
-def execute_command(command):
+def execute_command(command, cwd=None):
+    """Run command (list, no shell), stream its stdout+stderr to the debug log and return True on exit code 0.
+
+    stderr is merged into stdout so a chatty tool cannot fill an unread pipe and block.
+    """
     try:
-        logger.debug(f"Executing command line: {' '.join(command)}")
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-        
-        # Leer salida en tiempo real
-        while True:
-            output = process.stdout.readline()
-            if output:
-                logger.debug(output.strip())
-            return_code = process.poll()
-            if return_code is not None:
-                break
-
-        for output in process.stdout.readlines():
-            logger.debug(output.strip())
-        for output in process.stderr.readlines():
-            logger.debug(output.strip())  # Log errors separately
-
-        return process.returncode == 0
+        logger.debug("Executing command line: %s", ' '.join(command))
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              universal_newlines=True, cwd=cwd) as process:
+            for line in process.stdout:
+                logger.debug(line.rstrip())
+            return_code = process.wait()
+        if return_code != 0:
+            logger.warning("Command %s exited with code %s", command[0], return_code)
+        return return_code == 0
     except Exception as e:
-        logger.error(f"Error executing command: {e}")
+        logger.error("Error executing command: %s", e)
         return False
 
 

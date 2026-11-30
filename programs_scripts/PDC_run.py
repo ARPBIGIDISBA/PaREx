@@ -11,7 +11,7 @@ import logging
 import json
 import csv
 import re
-from modules.general_functions import read_args, execute_command
+from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import configure_logs, init_configs
 from typing import List, Tuple, Optional
 from modules.blast_functions import analize_sample, run_blast, get_differences
@@ -176,9 +176,10 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
     results_data = [
         ["sample_name","PDC", "PDC_REFERENCE", "bit_score", "gaps", "identity"]
     ]
-    filename = None
-    
-    for sample_name in samples:
+    executed_samples = []
+
+    def process_sample(sample_name):
+        results_data = []
         
         if direct_file:
             SPADES_FILE = sample_name.strip()
@@ -379,14 +380,20 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
                                     break
                             if not added:
                                 results_data.append([sample_name, ",".join(PDC1["differences"]), "new type",  max_bitscore["value"], max_bitscore["gaps"], max_bitscore["identity"]])
-            
-            # Crear y escribir en el archivo CSV usando punto y coma como delimitador
-            filename = os.path.join(OUTPUT_PATH, f"{project_name}_PDC_results.csv")
-            with open(filename, mode='w', newline='', encoding='utf-8') as file:
-                writer = csv.writer(file, delimiter=';')
-                writer.writerows(results_data)
+            executed_samples.append(sample_name)
+        return results_data
+
+    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+        if rows:
+            results_data.extend(rows)
     
-    if filename is not None:
+    if executed_samples:
+        # Crear y escribir en el archivo CSV usando punto y coma como delimitador
+        filename = os.path.join(OUTPUT_PATH, f"{project_name}_PDC_results.csv")
+        with open(filename, mode='w', newline='', encoding='utf-8') as file:
+            writer = csv.writer(file, delimiter=';')
+            writer.writerows(results_data)
+
         logger.info("PDC analysis finished: result in %s", filename)
         if not extra_config["keep_output"]:
             os.system(f"rm -r {os.path.join(OUTPUT_PATH, 'output')}")

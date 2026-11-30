@@ -1,8 +1,9 @@
 import json
 import logging
 import os
-import subprocess
 import sys
+
+from modules.general_functions import execute_command
 
 
 logger = logging.getLogger(__name__)
@@ -249,28 +250,3 @@ def run_blast(sample_name, query_name, query_file, OUTPUT_PATH, SPADES_FILE, BLA
         else:
             logger.error("Protein file not found: %s", query_file)
             return False
-        
-# Execute a command and log the output
-def execute_command(command):
-    try:
-        logger.debug(f"Executing command line: {' '.join(command)}")
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-        
-        # Leer salida en tiempo real
-        while True:
-            output = process.stdout.readline()
-            if output:
-                logger.debug(output.strip())
-            return_code = process.poll()
-            if return_code is not None:
-                break
-
-        for output in process.stdout.readlines():
-            logger.debug(output.strip())
-        for output in process.stderr.readlines():
-            logger.debug(output.strip())  # Log errors separately
-
-        return process.returncode == 0
-    except Exception as e:
-        logger.error(f"Error executing command: {e}")
-        return False

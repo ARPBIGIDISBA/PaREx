@@ -43,6 +43,8 @@ if __name__ == "__main__":
     parser.add_argument('--clean_output', action='store_true', help='Clean the output of the program')
     parser.add_argument('--file', type=str, help='Direct Path to the file not use sample list', default=None)
     parser.add_argument('--add-full-hyperresistome', action='store_true', help='Add full hyperresistome to the output')
+    parser.add_argument('-j', '--jobs', type=int, default=1,
+                        help='Samples processed in parallel (resfinder, oprD, mlst, gene_absence, piuAD, PDC). Default 1')
 
     # Optional arguments for specific operations
     parser.add_argument('--protein', action='store_true', 
@@ -64,7 +66,8 @@ if __name__ == "__main__":
         "log_level": args.log_level,
         "file": args.file,
         "protein": args.protein,
-        "add_full_hyperresistome": args.add_full_hyperresistome
+        "add_full_hyperresistome": args.add_full_hyperresistome,
+        "jobs": max(1, args.jobs)
     }
 
     PROJECT_NAME = args.PROJECT_NAME

@@ -8,7 +8,7 @@ import os
 import argparse
 import logging
 import csv
-from modules.general_functions import read_args
+from modules.general_functions import read_args, run_parallel
 from modules.general_functions import configure_logs, init_configs
 from modules.general_functions import get_spades_file
 from modules.blast_functions import analize_sample, run_blast 
@@ -86,7 +86,8 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
 
     logger.debug("Samples to process: %s", header)
 
-    for sample_name in samples:
+    def process_sample(sample_name):
+        results_data = []
         logger.info("***********************************************")
         logger.info("Processing sample %s", sample_name)
         logger.info("***********************************************")
@@ -145,6 +146,11 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
                         logger.error("Gene absence analysis failed on sample %s", sample_name)
             
             results_data.append(row)
+        return results_data
+
+    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+        if rows:
+            results_data.extend(rows)
                 
     # Crear y escribir en el archivo CSV usando punto y coma como delimitador
     filename = os.path.join(OUTPUT_PATH, f"{project_name}_gene_absence_results.csv")

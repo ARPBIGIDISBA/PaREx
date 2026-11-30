@@ -8,7 +8,7 @@ import os
 import argparse
 import logging
 import csv
-from modules.general_functions import read_args, execute_command
+from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import configure_logs, init_configs
 from modules.blast_functions import get_differences, analize_sample
 
@@ -63,7 +63,8 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
         ["sample_name", "oprD", "oprD_REFERENCE", "bit_score", "gaps", "identity"]
     ]
 
-    for sample_name in samples:
+    def process_sample(sample_name):
+        results_data = []
         logger.info("***********************************************")
         if direct_file:
             SPADES_FILE = sample_name
@@ -203,6 +204,11 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
             else:
                 differences = get_differences(max_bitscore["hsps"],  max_bitscore["name"], max_bitscore["gaps"], "nucleotide")
                 results_data.append([sample_name, ",".join(differences), max_bitscore["name"],  max_bitscore["value"], max_bitscore["gaps"], max_bitscore["identity"]])    
+        return results_data
+
+    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+        if rows:
+            results_data.extend(rows)
                 
     # Crear y escribir en el archivo CSV usando punto y coma como delimitador
     filename = os.path.join(OUTPUT_PATH, f"{project_name}_oprD_results.csv")

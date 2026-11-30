@@ -10,7 +10,7 @@ import argparse
 import logging
 import json
 import csv
-from modules.general_functions import read_args, execute_command
+from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import configure_logs, init_configs
 
 logger = logging.getLogger(__name__)
@@ -58,7 +58,8 @@ def mlst_run(project_name, config=config, direct_file = None, extra_config={"for
     results_data = [
         ["sample_name", "scheme", "sequence_type", "alleles"]
     ]
-    for sample_name in samples:
+    def process_sample(sample_name):
+        results_data = []
         # Limpiar por si hay espacios en blanco
         if direct_file:
             SPADES_FILE = sample_name
@@ -99,6 +100,11 @@ def mlst_run(project_name, config=config, direct_file = None, extra_config={"for
                         alleles = " ".join([f"{gene}({allele})" for gene, allele in sorted_alleles])
                         results_data.append([sample_name, scheme, sequence_type, alleles])
                         logger.info(output)
+        return results_data
+
+    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+        if rows:
+            results_data.extend(rows)
 
     # Crear y escribir en el archivo CSV usando punto y coma como delimitadorç
     filename = os.path.join(OUTPUT_PATH, f"{project_name}_mlst_results.csv")
