@@ -114,8 +114,8 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
 
     '''
     
-    if direct_file is None and extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if direct_file is None and extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
 
     if "nucleotide" not in extra_config.keys():
         extra_config["nucleotide"] = False
@@ -240,7 +240,7 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
                 
                 if non_functional:
                     logger.info("Nucleotide PDC-1 Non-Functional detected in sample %s", sample_name)
-                    results_data.append([sample_name, f"Non-Functional ({','.join(differences_nt)})","Non-Functional", results["hsps"]["score"], results["identity"]])
+                    results_data.append([sample_name, f"Non-Functional ({','.join(differences_nt)})","Non-Functional", results["bit_score"], results["gaps"], results["identity"]])
 
                 else:
                     PDC1 = {}
@@ -357,7 +357,7 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
                     
                     if max_bitscore["gaps"] == -1:
                         logger.warning("PDC failed assembly failed on sample %s", sample_name)
-                        results_data.append([sample_name, ",".join(results["differences"]), max_bitscore["name"], results["bit_score"], results["gaps"], results["identity"]])
+                        results_data.append([sample_name, "deleted", "deleted", max_bitscore["value"], max_bitscore["gaps"], max_bitscore["identity"]])
                     elif max_bitscore["gaps"] == 0 and max_bitscore["identity"] == 100:
                         logger.info("***********************************************")  
                         if ",".join(PDC1["differences"]) == "deleted":

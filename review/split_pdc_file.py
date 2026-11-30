@@ -1,3 +1,4 @@
+# REVIEW: one-off script to split a PDC multi-FASTA into one file per PDC. Not used by the pipeline.
 import os
 
 base_path = '/home/mbonet/microbiologia/Reference4alignment/PDC/protein/'
@@ -25,5 +26,5 @@ def split_fasta_file(file_path):
     except IOError as e:
         print(f"Error al abrir o leer el archivo: {e}")
 
-# Llamar a la función con la ruta del archivo
-split_fasta_file(file)
+if __name__ == "__main__":
+    split_fasta_file(file)

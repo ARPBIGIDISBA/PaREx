@@ -32,14 +32,13 @@ def SPAdes_run(project_name, config=config, extra_config={"force": False, "keep_
     '''
 
     direct_file = None
-    if extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
     
-    # Read command line arguments, sample list and config file  or direct file
-    if not direct_file:
-        samples = read_args(project_name, config)
-    else:
-        samples = [direct_file]
+    # SPAdes assembles from FASTQ: with a direct assembly file there is nothing to do
+    if direct_file:
+        logger.info("Direct file %s given, skipping SPAdes", direct_file)
+        return
 
     # Read command line arguments, sample list and config file
     samples = read_args(project_name, config)

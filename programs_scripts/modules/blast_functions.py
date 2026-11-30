@@ -84,7 +84,8 @@ def get_differences(hsps, name, gaps=0, nucleotide_protein= "nucleotide"):
 def read_output(json_file):
     """ This function is used to read the output json file from blast"""
     try:
-        data = json.load(open(json_file))['BlastOutput2'][0]['report']
+        with open(json_file) as f:
+            data = json.load(f)['BlastOutput2'][0]['report']
     except Exception as e:
         logger.error("Error reading json file %s", json_file)
         logger.error(e)
@@ -140,7 +141,7 @@ def analize_sample(json_file, name, nucleotide_protein = "nucleotide", cover_lim
 
                         if best_match["cover"]<cover_limit:
                             logger.warning("Coverage %.2f%% below limit %.2f%% for %s", best_match["cover"], cover_limit, name)
-                            return {"gaps": -1, "bit_score": -1, "identity": -1, "hsps": [], "differences": "deleted"}
+                            return {"gaps": -1, "bit_score": -1, "identity": -1, "hsps": [], "differences": ["deleted"]}
 
                         # if query_from > 1 or query_to < query_len:
                         #     return {
@@ -159,7 +160,7 @@ def analize_sample(json_file, name, nucleotide_protein = "nucleotide", cover_lim
                         }
                 else:
                     logger.info("No hits found for %s", name)
-                    return {"gaps": -1, "bit_score": -1, "identity": -1, "hsps": [], "differences": "deleted"}
+                    return {"gaps": -1, "bit_score": -1, "identity": -1, "hsps": [], "differences": ["deleted"]}
                 
             elif nucleotide_protein == "protein":
                 best_match = {
@@ -186,10 +187,8 @@ def analize_sample(json_file, name, nucleotide_protein = "nucleotide", cover_lim
                             "gaps": best_match["hsps"]["gaps"], "identity": best_match["identity"]}
                 else:
                     logger.debug("No hits found for %s", name)
-                    logger.debug("Differences are %s", differences)
-                    differences = ["deleted"]
-                    return {"name": name, "differences": differences, "bit_score": best_match["bit_score"], 
-                            "gaps": best_match["hsps"]["gaps"], "identity": best_match["identity"]}
+                    return {"name": name, "differences": ["deleted"], "bit_score": -1,
+                            "gaps": -1, "identity": -1}
                     
             else:
                 logger.error("type must be nucleotide or protein")

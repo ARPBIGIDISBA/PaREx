@@ -79,7 +79,7 @@ def read_args(project_name, config):
         logger.error("Problem reading the sample list file ")
         logger.error(f"Not found {sample_file}")
         logger.error("Check the correct spelling of the project name")
-        exit(1)
+        sys.exit(1)
 
     
 # Execute a command and log the output

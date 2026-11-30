@@ -110,8 +110,8 @@ def resfinder_run(project_name, config=config, only_output=False, direct_file = 
 
     '''
 
-    if direct_file is None and extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if direct_file is None and extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
         
     # Read command line arguments, sample list and config file
     if direct_file:
@@ -134,72 +134,73 @@ def resfinder_run(project_name, config=config, only_output=False, direct_file = 
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
     previous_dir = os.getcwd()
-    os.chdir(RESFINDER_PROGRAM_PATH)
+    try:
+        os.chdir(RESFINDER_PROGRAM_PATH)
 
-    for sample_name in samples:
-        # Limpiar por si hay espacios en blanco
-        sample_name = sample_name.strip()
-        
-        if direct_file:
-            SPADES_FILE = sample_name
-            sample_name = os.path.basename(sample_name)
-            sample_name = sample_name[0:-len(".fasta")]
-        else:
+        for sample_name in samples:
+            # Limpiar por si hay espacios en blanco
             sample_name = sample_name.strip()
-            SPADES_FILE = os.path.join(SPADES_FILES_PATH, f"{sample_name}.SPAdes.denovoassembly.fasta")
-
-        logger.info("Processing sample %s", sample_name)
-
-        execute = True
-        if not os.path.exists(SPADES_FILE):
-            execute = False
-            logger.error("You have to run first the SPAdes process")
-            logger.error("This file does not exist: %s", SPADES_FILE)
         
-        if execute:
-            command = ["python3", os.path.join(RESFINDER_PROGRAM_PATH, "run_resfinder.py"), "-o", OUTPUT_PATH_SCRIPT, "-s", "OTHER", "-ifa", SPADES_FILE] + RESFINDER_OPTIONS
-            output_json = os.path.join(OUTPUT_PATH_SCRIPT, f"{sample_name}.json")
+            if direct_file:
+                SPADES_FILE = sample_name
+                sample_name = os.path.basename(sample_name)
+                sample_name = sample_name[0:-len(".fasta")]
+            else:
+                sample_name = sample_name.strip()
+                SPADES_FILE = os.path.join(SPADES_FILES_PATH, f"{sample_name}.SPAdes.denovoassembly.fasta")
+
+            logger.info("Processing sample %s", sample_name)
+
+            execute = True
+            if not os.path.exists(SPADES_FILE):
+                execute = False
+                logger.error("You have to run first the SPAdes process")
+                logger.error("This file does not exist: %s", SPADES_FILE)
+        
+            if execute:
+                command = ["python3", os.path.join(RESFINDER_PROGRAM_PATH, "run_resfinder.py"), "-o", OUTPUT_PATH_SCRIPT, "-s", "OTHER", "-ifa", SPADES_FILE] + RESFINDER_OPTIONS
+                output_json = os.path.join(OUTPUT_PATH_SCRIPT, f"{sample_name}.json")
             
-            if only_output:
-                if os.path.exists(output_json):
-                    result = True
+                if only_output:
+                    if os.path.exists(output_json):
+                        result = True
+                    else:
+                        logger.error("You have to run first the resfinder process")
+                        logger.error("File not found: %s", output_json)
                 else:
-                    logger.error("You have to run first the resfinder process")
-                    logger.error("File not found: %s", output_json)
-            else:
-                result = execute_command(command)
+                    result = execute_command(command)
 
-            if result:
-                # Read the json file and get the results
-                with open(output_json) as json_file:
-                    data = json.load(json_file)
-                    logger.info("Resfinder results for sample %s", sample_name)
-                    csv_fullcoverage, csv_partialcoverage = filter_output(data)
-                    os.makedirs(os.path.join(OUTPUT_PATH,"csv_samples"), exist_ok=True)
-                    if csv_fullcoverage:
-                        with open(os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.fullcoverage.csv"), "w") as file:
-                            file.write(csv_fullcoverage)
-                    if csv_partialcoverage:
-                        with open(os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.partialcoverage.csv"), "w") as file:
-                            file.write(csv_partialcoverage)
-            else:
-                logger.error("Resfinder failed assembly failed on sample %s", sample_name)
+                if result:
+                    # Read the json file and get the results
+                    with open(output_json) as json_file:
+                        data = json.load(json_file)
+                        logger.info("Resfinder results for sample %s", sample_name)
+                        csv_fullcoverage, csv_partialcoverage = filter_output(data)
+                        os.makedirs(os.path.join(OUTPUT_PATH,"csv_samples"), exist_ok=True)
+                        if csv_fullcoverage:
+                            with open(os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.fullcoverage.csv"), "w") as file:
+                                file.write(csv_fullcoverage)
+                        if csv_partialcoverage:
+                            with open(os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.partialcoverage.csv"), "w") as file:
+                                file.write(csv_partialcoverage)
+                else:
+                    logger.error("Resfinder failed assembly failed on sample %s", sample_name)
 
-    logger.info("Resfinder process finished")
-    logger.info("Full converage excel %s", os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.fullcoverage.csv"))
-    logger.info("Partial converage excel %s", os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.partialcoverage.csv"))
+        logger.info("Resfinder process finished")
+        logger.info("Full/partial coverage csv files in %s", os.path.join(OUTPUT_PATH, "csv_samples"))
 
-    # Generate combined excell
-    RESFINDER_PATH = os.path.join(OUTPUT_PATH, "csv_samples")
+        # Generate combined excell
+        RESFINDER_PATH = os.path.join(OUTPUT_PATH, "csv_samples")
 
-    # Generate summary file for resfinder
-    df = process_resfinder_samples(RESFINDER_PATH)
+        # Generate summary file for resfinder
+        df = process_resfinder_samples(RESFINDER_PATH)
     
-    OUTPUT_FILE = os.path.join(OUTPUT_PATH, f"{project_name}_resfinder_summary.xlsx")
-    with pd.ExcelWriter(OUTPUT_FILE, engine='openpyxl') as writer:
-        df.to_excel(writer, sheet_name='FullCoverage', index=True)
-    logger.info("Excel file generated %s", OUTPUT_FILE)
-    os.chdir(previous_dir)
+        OUTPUT_FILE = os.path.join(OUTPUT_PATH, f"{project_name}_resfinder_summary.xlsx")
+        with pd.ExcelWriter(OUTPUT_FILE, engine='openpyxl') as writer:
+            df.to_excel(writer, sheet_name='FullCoverage', index=True)
+        logger.info("Excel file generated %s", OUTPUT_FILE)
+    finally:
+        os.chdir(previous_dir)
     if not extra_config["keep_output"]:
         os.system(f"rm -rf {OUTPUT_PATH_SCRIPT}")
 

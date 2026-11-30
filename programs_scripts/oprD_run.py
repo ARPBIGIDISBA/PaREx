@@ -31,8 +31,8 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
 
     '''
 
-    if direct_file is None and extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if direct_file is None and extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
     
     # Read command line arguments, sample list and config file  or direct file
     if not direct_file:
@@ -152,8 +152,7 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
             
             if max_bitscore["gaps"] == -1:
                 logger.warning("oprD failed assembly failed on sample %s", sample_name)
-                logger.warning(results)
-                results_data.append([sample_name, results["differences"], max_bitscore["name"], results["bit_score"], results["gaps"], results["identity"]])
+                results_data.append([sample_name, "deleted", "deleted", max_bitscore["value"], max_bitscore["gaps"], max_bitscore["identity"]])
             elif max_bitscore["gaps"] == 0 and max_bitscore["identity"] == 100:
                 logger.info("This is a Wild Type (WT). No gaps in nucleotide")
                 logger.info("***********************************************")  

@@ -175,6 +175,10 @@ def reorder_columns(df, moving_cols, ref_col):
         """
         Reorders specific columns in the DataFrame to ensure they appear in a desired order.
         """
+        # Without the reference column there is nothing to anchor to: keep the columns as they are
+        if ref_col not in df.columns:
+            return df
+
         cols = list(df.columns)
 
         # Remove PDC columns if they already exist
@@ -577,6 +581,11 @@ def generate_pdf_from_excel(project_name, config=config, extra_config=None):
         table.setStyle(style)
         return table
 
+    if df.empty:
+        logger.warning("Summary is empty, no PDF generated")
+        return None
+
+    pdf_file = None
     for _, row in df.iterrows():
         pdf_file = os.path.join(PDF_OUTPUT_PATH, f"{row.name}_summary.pdf")
         doc = PDFDocTemplate(pdf_file, pagesize=A4)

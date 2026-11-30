@@ -1,0 +1,28 @@
+import pandas as pd
+import pytest
+
+from snippy_run import translate_amino_acid, update_dataframe
+
+
+@pytest.mark.parametrize("p, c, expected", [
+    ("p.Thr105Ala", "", ["T105A"]),
+    ("p.Gly229_Tyr230del", "", ["G229_Y230del"]),
+    ("p.Trp50*", "", ["W50Stop"]),
+    ("p.Ter443ext*?", "", ["Ter443ext"]),
+    # frameshift: se usa la notación c. (nt)
+    ("p.Ala10fs", "c.28_35delGCCGGCCA", ["nt28_35del"]),
+    ("p.Ala10fs", "c.28dupG", ["nt28dupG"]),
+    # sustitución múltiple: solo primer y último cambio
+    ("p.AlaGlyThr10ValGlySer", "", ["A10V", "T12S"]),
+])
+def test_translate_amino_acid(p, c, expected):
+    assert translate_amino_acid(p, c) == expected
+
+
+def test_update_dataframe_appends_and_creates_columns():
+    df = pd.DataFrame(columns=["oprD"])
+    update_dataframe(df, "s1", "oprD", "A1B")
+    update_dataframe(df, "s1", "oprD", "C2D")
+    update_dataframe(df, "s1", "ampD", "X")
+    assert df.loc["s1", "oprD"] == "A1B, C2D"
+    assert df.loc["s1", "ampD"] == "X"

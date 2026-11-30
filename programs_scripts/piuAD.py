@@ -31,8 +31,8 @@ def piuAD_run(project_name, config=config, only_output = False, direct_file = No
 
     '''
 
-    if direct_file is None and extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if direct_file is None and extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
     
     # Read command line arguments, sample list and config file  or direct file
     if not direct_file:
@@ -140,6 +140,7 @@ def piuAD_run(project_name, config=config, only_output = False, direct_file = No
                         max_bitscore["hsps"] = results["hsps"]
                         max_bitscore["differences"] = results["differences"]
                         max_bitscore["result"] = fast_file_compare["result"]
+                        max_bitscore["reference"] = fast_file_compare
                     
                 else:
                     if not normal_output and not only_output:
@@ -158,7 +159,7 @@ def piuAD_run(project_name, config=config, only_output = False, direct_file = No
             if max_bitscore["gaps"] == -1:
                 logger.warning("piuAD failed assembly failed on sample %s", sample_name)
                 logger.warning(max_bitscore)
-                results_data.append([sample_name, max_bitscore["differences"], piuAD, max_bitscore["gaps"], max_bitscore["identity"]])
+                results_data.append([sample_name, ",".join(max_bitscore["differences"]), piuAD, max_bitscore["gaps"], max_bitscore["identity"]])
             elif max_bitscore["gaps"] == 0 and max_bitscore["identity"] == 100:
                 logger.info("This is a Wild Type (WT). No gaps in nucleotide")
                 logger.info("***********************************************")  
@@ -168,8 +169,9 @@ def piuAD_run(project_name, config=config, only_output = False, direct_file = No
                 logger.info("Comparing to reference %s", max_bitscore['name'])
                 logger.debug("***********************************************")
 
-                file = os.path.join(PROTEIN_PATH, fast_file_compare["fasta_filename"])
-                name = f"{fast_file_compare['name']}_protein"
+                best_reference = max_bitscore["reference"]
+                file = os.path.join(PROTEIN_PATH, best_reference["fasta_filename"])
+                name = f"{best_reference['name']}_protein"
                 logger.debug("Using protein file: %s", file)
                 output_file_protein = os.path.join(OUTPUT_PATH, "outputs", f"{sample_name}_{name}.json")
                 os.makedirs(os.path.join(OUTPUT_PATH, "outputs"), exist_ok=True)

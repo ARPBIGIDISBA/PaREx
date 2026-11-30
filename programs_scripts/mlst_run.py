@@ -31,8 +31,8 @@ def mlst_run(project_name, config=config, direct_file = None, extra_config={"for
 
     '''
 
-    if direct_file is None and extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if direct_file is None and extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
     
     # Read command line arguments, sample list and config file  or direct file
     if not direct_file:
@@ -119,7 +119,7 @@ if __name__ == "__main__":
     parser.add_argument('--file', type=str, help='Path to the file', default=None)
     parser.add_argument('--json-config', type=str, help='Json file in the config directory', default=None)
     parser.add_argument('--force', action='store_true', help='Force the execution of the program')
-    parser.add_argument('--keep_output', action='store_true', help='Keep the output files')
+    parser.add_argument('--keep_output', action='store_true', default=True, help='Keep the output files')
 
     args = parser.parse_args()
     project_name = args.PROJECT_NAME

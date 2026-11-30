@@ -32,8 +32,8 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
 
     '''
 
-    if direct_file is None and extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if direct_file is None and extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
     
     # Read command line arguments, sample list and config file  or direct file
     if not direct_file:
@@ -113,7 +113,7 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
                     bit_score = results["bit_score"]
                     identity = results["identity"]
                     differences = results["differences"]
-                    if differences == "deleted":
+                    if differences == ["deleted"]:
                         row.append("Deleted")
                         #analize extra files
                         for extra in gene["extra"]:
@@ -128,7 +128,7 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
                                 results_extra = analize_sample(output_file_extra, extra, "nucleotide")
 
                                 differences = results_extra["differences"]
-                                if differences == "deleted":
+                                if differences == ["deleted"]:
                                     row.append("Deleted")
                                 else:
                                     row.append("")

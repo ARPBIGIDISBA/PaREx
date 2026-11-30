@@ -311,8 +311,8 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
     '''
 
     direct_file = None
-    if extra_config["file"] is not None:
-        direct_file = extra_config["file"]
+    if extra_config.get("file") is not None:
+        direct_file = extra_config.get("file")
         logger.debug("Direct file to process %s", direct_file)
     
     
