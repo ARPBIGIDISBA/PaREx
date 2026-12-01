@@ -203,6 +203,22 @@ python parex.py PROJECT_NAME novaseq,unzip,trimmomatic,resistome
 
 ```
 
+### Additional analyses: gene_absence and piuAD
+
+Both work on the SPAdes assemblies (BLAST against `PaREX-databases`) and their results are added to the summary Excel.
+
+- **gene_absence** (included in `resistome`): reports genes that are missing from the assembly (`Deleted`).
+  The genes are the FASTA files in `PaREX-databases/gene_absence/fasta_sequences/` (currently PA2023 and PA4522);
+  the genes in `<gene>_extra/` are checked only when the main gene is deleted.
+- **piuAD** (not included in `resistome`; run it explicitly): picks the best match between piuA (PA4514) and
+  piuD (PALES_48941) and reports `WT`, the nucleotide/protein changes, or `deleted`.
+  References in `PaREX-databases/piuAD/`.
+
+```bash
+python parex.py PROJECT_NAME gene_absence
+python parex.py PROJECT_NAME resistome,piuAD,generate_excel
+```
+
 ## Code Structure
 
 - **programs_scripts/**: Contains specific scripts for each step of the pipeline.
@@ -217,7 +233,10 @@ When you run a new project the following folder structure will be generated with
       - **denovo_assemblies_SPAdes/**: 
       - **resfinder_results/**: Subfolder for ResFinder partial results.
       - **mlst_results/**: Subfolder for MLST partial results.
-      - **oprd_results/**: Subfolder for OPRD partial results.
+      - **oprD_results/**: Subfolder for oprD partial results.
+      - **PDC_results/**: Subfolder for PDC partial results.
+      - **gene_absence_results/**: Subfolder for gene_absence partial results.
+      - **piuAD_results/**: Subfolder for piuAD partial results.
       - **snippy_results/**: Subfolder for Snippy partial results.
       - **trimmomatic_results/**: Subfolder for Trimmomatic partial results.
       - **PDF_results/**: Subfolder for PDF reports.
