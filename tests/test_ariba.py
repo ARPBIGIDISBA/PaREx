@@ -1,0 +1,278 @@
+"""ARIBA: construcción de bases (ariba_prepare_db) y ejecución/resumen (ariba_run) con ARIBA simulado."""
+import csv
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+import ariba_prepare_db as prep
+import ariba_run
+
+# ------------------------------- ariba_prepare_db -------------------------------
+
+
+def test_sanitize_and_collisions():
+    used = set()
+    assert prep.sanitize("aac(6')-Ib_1_M21682", used) == "aac_6__-Ib_1_M21682"
+    assert prep.sanitize("aac(6')-Ib_1_M21682", used) == "aac_6__-Ib_1_M21682.2"
+    assert prep.sanitize("aac[6']-Ib_1_M21682", used) == "aac_6__-Ib_1_M21682.3"
+    assert prep.sanitize("blaOXA-50_1_AY306130", used) == "blaOXA-50_1_AY306130"
+
+
+@pytest.fixture
+def resfinder_src(tmp_path):
+    src = tmp_path / "resfinder_db"
+    src.mkdir()
+    (src / "aminoglycoside.fsa").write_text(">aac(6')-Ib_1_M21682\nATGAAA\n>ant(2'')-Ia_1_X04555\nATGCCC\n")
+    (src / "beta-lactam.fsa").write_text(">blaVIM-2_1_AF191564 extra text\nATG\nGGG\n>aac(6')-Ib_1_M21682\nATGAAA\n")
+    (src / "all.fsa").write_text(">noseusa_1_X\nATG\n")
+    (src / "phenotypes.txt").write_text(
+        "Gene_accession no.\tClass\tPhenotype\tPMID\n"
+        "aac(6')-Ib_1_M21682\tAminoglycoside\tAmikacin, Tobramycin\t1\n"
+        "blaVIM-2_1_AF191564\tBeta-lactam\tMeropenem, Imipenem\t2\n")
+    (src / "VERSION").write_text("2.4.0\n")
+    return src
+
+
+def test_resfinder_records(resfinder_src):
+    recs = list(prep.resfinder_records(str(resfinder_src)))
+    names = [r[0] for r in recs]
+    assert names == ["aac(6')-Ib_1_M21682", "ant(2'')-Ia_1_X04555", "blaVIM-2_1_AF191564"]   # sin all.fsa ni duplicados
+    by = {r[0]: r for r in recs}
+    assert by["blaVIM-2_1_AF191564"][1] == "ATGGGG"
+    assert by["aac(6')-Ib_1_M21682"][2] == {"gene": "aac(6')-Ib", "accession": "M21682",
+                                            "phenotypes": "amikacin, tobramycin", "class": "Aminoglycoside"}
+    assert by["ant(2'')-Ia_1_X04555"][2]["phenotypes"] == ""
+
+
+def card_json(path):
+    def model(name, aro, mtype, seqs, cats):
+        return {"ARO_name": name, "ARO_accession": aro, "model_type": mtype,
+                "ARO_category": {str(i): {"category_aro_class_name": c, "category_aro_name": n}
+                                 for i, (c, n) in enumerate(cats)},
+                "model_sequences": {"sequence": {sid: {"dna_sequence": {"sequence": s}} for sid, s in seqs.items()}}}
+    data = {
+        "_version": "3.2.9", "_comment": "x",
+        "1": model("VIM-2", "3002271", "protein homolog model", {"100": "ATGAAA"},
+                   [("AMR Gene Family", "VIM beta-lactamase"), ("Drug Class", "carbapenem"),
+                    ("Drug Class", "penam"), ("Resistance Mechanism", "antibiotic inactivation")]),
+        "2": model("gyrA T83I", "3003", "protein variant model", {"200": "ATG"}, []),
+        "3": model("NoDNA", "4", "protein homolog model", {"300": ""}, []),
+    }
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_card_records(tmp_path):
+    recs = list(prep.card_records(str(card_json(tmp_path / "card.json"))))
+    assert len(recs) == 1
+    name, seq, ann = recs[0]
+    assert (name, seq) == ("VIM-2_ARO3002271_100", "ATGAAA")
+    assert ann == {"gene": "VIM-2", "aro": "ARO:3002271", "gene_family": "VIM beta-lactamase",
+                   "drug_class": "carbapenem | penam", "mechanism": "antibiotic inactivation",
+                   "model_type": "protein homolog model"}
+    assert prep.card_version(str(tmp_path / "card.json")) == "3.2.9"
+
+
+def test_build_resfinder_without_prepareref(tmp_path, resfinder_src):
+    out = tmp_path / "out"
+    assert prep.build("resfinder", str(resfinder_src), str(out), prepareref=False)
+    assert (out / "refs.fa").read_text().splitlines()[0] == ">aac_6__-Ib_1_M21682"
+    assert (out / "refs.tsv").read_text().splitlines()[0] == "aac_6__-Ib_1_M21682\t1\t0\t.\t.\taac(6')-Ib"
+    with open(out / "annotations.tsv", newline="") as f:
+        ann = list(csv.DictReader(f, delimiter="\t"))
+    assert list(ann[0]) == prep.ANNOTATION_FIELDS["resfinder"]
+    assert ann[0]["source_name"] == "aac(6')-Ib_1_M21682"
+    version = (out / "VERSION.txt").read_text()
+    assert "source_version: 2.4.0" in version and "references: 3" in version
+    assert not (out / "ariba_db").exists()
+
+
+def test_build_prepareref_replaces_previous_db(tmp_path, resfinder_src, monkeypatch):
+    out = tmp_path / "out"
+    (out / "ariba_db").mkdir(parents=True)
+    (out / "ariba_db" / "old").write_text("x")
+    calls = []
+
+    def fake(cmd):
+        calls.append(cmd)
+        assert not Path(cmd[-1]).exists()          # prepareref no acepta un directorio existente
+        Path(cmd[-1]).mkdir()
+        return True
+    monkeypatch.setattr(prep, "execute_command", fake)
+    assert prep.build("resfinder", str(resfinder_src), str(out), ariba_cmd=("docker", "ariba"))
+    assert calls[0][:5] == ["docker", "ariba", "prepareref", "-f", str(out / "refs.fa")]
+    assert calls[0][-1] == str(out / "ariba_db")
+
+
+# ------------------------------- ariba_run: report -------------------------------
+
+REPORT_COLS = ["ariba_ref_name", "ref_name", "gene", "var_only", "flag", "reads", "cluster", "ref_len",
+               "ref_base_assembled", "pc_ident", "ctg", "ctg_len", "ctg_cov", "known_var"]
+
+
+def report(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#" + "\t".join(REPORT_COLS)]
+    for r in rows:
+        d = {"ariba_ref_name": r["ref_name"], "gene": "1", "var_only": "0", "flag": "27", "reads": "100",
+             "ctg_len": "900", "ctg_cov": "35.1", "known_var": ".", **r}
+        lines.append("\t".join(str(d.get(c, ".")) for c in REPORT_COLS))
+    path.write_text("\n".join(lines) + "\n")
+    return str(path)
+
+
+def hit_row(ref, ref_len=800, assembled=800, ident="99.5", cluster="cl1", ctg="cl1.l15.c4.ctg.1"):
+    return {"ref_name": ref, "cluster": cluster, "ref_len": ref_len, "ref_base_assembled": assembled,
+            "pc_ident": ident, "ctg": ctg}
+
+
+def test_parse_report_collapses_variant_rows(tmp_path):
+    f = report(tmp_path / "report.tsv", [
+        hit_row("refA"), hit_row("refA"),                         # varias filas por variante: una sola
+        hit_row("refB", ref_len=1000, assembled=500, ident="98"),
+        hit_row("refC", ident="."),                               # sin ensamblar: se ignora
+        hit_row("refD", assembled="."),
+    ])
+    hits = {h["ref_id"]: h for h in ariba_run.parse_report(f)}
+    assert set(hits) == {"refA", "refB", "refD"}
+    assert hits["refA"]["coverage"] == 100 and hits["refA"]["identity"] == 99.5
+    assert hits["refB"]["coverage"] == 50
+    assert hits["refD"]["coverage"] == 0
+
+
+def test_resfinder_rows_full_partial_intrinsic():
+    hits = [{"ref_id": "r1", "cluster": "c1", "flag": "", "ref_len": 800, "identity": 99.5, "coverage": 100.0,
+             "ctg": "ctg1", "ctg_cov": "30"},
+            {"ref_id": "r2", "cluster": "c2", "flag": "", "ref_len": 800, "identity": 100.0, "coverage": 60.0,
+             "ctg": "ctg2", "ctg_cov": "30"},
+            {"ref_id": "r3", "cluster": "c3", "flag": "", "ref_len": 300, "identity": 100.0, "coverage": 50.0,
+             "ctg": "ctg3", "ctg_cov": "30"},
+            {"ref_id": "r4", "cluster": "c4", "flag": "", "ref_len": 800, "identity": 100.0, "coverage": 100.0,
+             "ctg": "ctg4", "ctg_cov": "30"}]
+    ann = {"r1": {"gene": "aac(6')-Ib", "accession": "M21682", "phenotypes": "amikacin"},
+           "r2": {"gene": "blaVIM-2"}, "r3": {"gene": "crpP"}, "r4": {"gene": "blaOXA-50"}}
+    full, partial = ariba_run.resfinder_rows(hits, ann, {"blaOXA-50"})
+    assert [r[0] for r in full] == ["aac(6')-Ib", "crpP"]      # crpP cuenta siempre como completo
+    assert [r[0] for r in partial] == ["blaVIM-2"]
+    assert len(full[0]) == len(ariba_run.RESFINDER_HEADER)
+    assert full[0][1] == "99.50" and full[0][9] == "c1" and full[0][13] == "amikacin"
+
+
+def test_card_rows_filters_by_gene_or_aro():
+    hit = {"ref_id": "x", "cluster": "c", "flag": "27", "ref_len": 10, "identity": 100.0, "coverage": 100.0,
+           "ctg": "k", "ctg_cov": "9"}
+    ann = {"x": {"gene": "VIM-2", "aro": "ARO:3002271"}, "y": {"gene": "OXA-50", "aro": "ARO:3001396"}}
+    hits = [hit, dict(hit, ref_id="y")]
+    assert [r[0] for r in ariba_run.card_rows(hits, ann, {"ARO:3001396"})[0]] == ["VIM-2"]
+    assert [r[0] for r in ariba_run.card_rows(hits, ann, {"OXA-50"})[0]] == ["VIM-2"]
+
+
+# ------------------------------- ariba_run completo -------------------------------
+
+@pytest.fixture
+def ariba_project(tmp_path):
+    db = tmp_path / "db"
+    for name, ann in (("resfinder", "ref_id\tgene\taccession\tsource_name\tphenotypes\tclass\n"
+                                    "r_vim\tblaVIM-2\tAF191564\tblaVIM-2_1_AF191564\tmeropenem\tBeta-lactam\n"
+                                    "r_aac\taac(6')-Ib\tM21682\taac(6')-Ib_1_M21682\tamikacin, tobramycin\tAminoglycoside\n"
+                                    "r_oxa\tblaOXA-50\tAY306130\tblaOXA-50_1_AY306130\t\tBeta-lactam\n"),
+                      ("card", "ref_id\tgene\taro\tgene_family\tdrug_class\tmechanism\tmodel_type\tsource_name\n"
+                               "c_vim\tVIM-2\tARO:3002271\tVIM beta-lactamase\tcarbapenem | penam\tantibiotic inactivation\tphm\tx\n")):
+        (db / "ariba" / name / "ariba_db").mkdir(parents=True)
+        (db / "ariba" / name / "annotations.tsv").write_text(ann)
+        (db / "ariba" / name / "VERSION.txt").write_text(f"database: {name}\n")
+    (db / "resfinder").mkdir(parents=True)
+    (db / "resfinder" / "INTRINSIC_PAER_GENES.txt").write_text("blaOXA-50\n")
+
+    proj = tmp_path / "proj" / "P"
+    (proj / "ANALYSIS_P" / "FASTQ_Trimmomatic").mkdir(parents=True)
+    (proj / "SAMPLES_LIST_P").write_text("S01\nS02\nS03\n")        # S03 sin reads recortados
+    for s in ("S01", "S02"):
+        for r in ("R1", "R2"):
+            (proj / "ANALYSIS_P" / "FASTQ_Trimmomatic" / f"{s}_trim_{r}.fastq").write_text("@r\nA\n+\nI\n")
+    # resultados de resfinder_run (ensamblado) para la concordancia
+    rcsv = proj / "ANALYSIS_P" / "resfinder_results" / "csv_samples"
+    rcsv.mkdir(parents=True)
+    (rcsv / "S01.fullcoverage.csv").write_text("name;identity\nblaVIM-2;100\naac(3)-Ia;99,8\n")
+    cfg = {"PROJECTS_PATH": str(tmp_path / "proj"), "DATABASE_PATH": str(db), "ARIBA_CMD": ["ariba"],
+           "ARIBA_OPTIONS": [],
+           "ARIBA_DATABASES": {"resfinder": {"path": "ariba/resfinder", "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"},
+                               "card": {"path": "ariba/card", "options": ["--nucmer_min_id", "90"]},
+                               "off": {"path": "ariba/none", "enabled": False}}}
+    return proj, cfg
+
+
+def fake_ariba(calls):
+    reports = {
+        ("resfinder", "S01"): [hit_row("r_vim", ident="100.0"), hit_row("r_aac", cluster="cl2", ident="99.8"),
+                               hit_row("r_oxa", cluster="cl3")],
+        ("resfinder", "S02"): [hit_row("r_vim", assembled=400)],
+        ("card", "S01"): [hit_row("c_vim", ident="100.0")],
+        ("card", "S02"): [],
+    }
+
+    def fake(cmd):
+        calls.append(cmd)
+        out = Path(cmd[-1])
+        out.mkdir(parents=True)
+        report(out / "report.tsv", reports[(out.parent.name, out.name)])
+        (out / "assemblies.fa.gz").write_text("big")
+        return True
+    return fake
+
+
+def test_ariba_run_end_to_end(ariba_project, monkeypatch):
+    proj, cfg = ariba_project
+    calls = []
+    monkeypatch.setattr(ariba_run, "execute_command", fake_ariba(calls))
+    ariba_run.ariba_run("P", config=cfg, extra_config={"force": False, "keep_output": False, "jobs": 2})
+    out = proj / "ANALYSIS_P" / "ariba_results"
+
+    assert len(calls) == 4                                   # 2 muestras x 2 bases (la desactivada no)
+    card_cmd = next(c for c in calls if "card" in c[-1])
+    assert card_cmd[:4] == ["ariba", "run", "--threads", card_cmd[3]] and "--nucmer_min_id" in card_cmd
+    assert sorted(p.name for p in (out / "resfinder" / "S01").iterdir()) == ["report.tsv"]   # keep_output=False
+    assert (out / "resfinder" / "DATABASE_VERSION.txt").exists()
+
+    with open(out / "resfinder" / "csv_samples" / "S01.fullcoverage.csv") as f:
+        rows = list(csv.reader(f, delimiter=";"))
+    assert rows[0] == ariba_run.RESFINDER_HEADER
+    assert [r[0] for r in rows[1:]] == ["blaVIM-2", "aac(6')-Ib"]          # blaOXA-50 intrínseco filtrado
+    assert rows[2][1] == "99,80"                                           # coma decimal, como resfinder_run
+
+    res = pd.read_excel(out / "resfinder" / "P_ariba_resfinder_summary.xlsx", index_col=0, dtype=str)
+    assert res.loc["S01", "beta"] == "blaVIM-2 (100.00%)"
+    assert res.loc["S01", "aminoglycoside"] == "aac(6')-Ib (99.80%)"
+    card = pd.read_excel(out / "card" / "P_ariba_card_summary.xlsx", index_col=0, dtype=str).fillna("")
+    assert card.loc["S01", "CARD_genes"] == "VIM-2 (100.00%)"
+    assert card.loc["S01", "CARD_drug_class"] == "carbapenem, penam"
+
+    conc = pd.read_excel(out / "P_ariba_vs_resfinder.xlsx", dtype=str).fillna("")
+    got = {(r.sample, r.gene): r.status for r in conc.itertuples()}
+    assert got == {("S01", "aac(3)-Ia"): "only resfinder", ("S01", "aac(6')-Ib"): "only ARIBA",
+                   ("S01", "blaVIM-2"): "both", ("S02", ""): "only ARIBA run"}
+
+
+def test_ariba_run_skips_existing_report_unless_force(ariba_project, monkeypatch):
+    proj, cfg = ariba_project
+    calls = []
+    monkeypatch.setattr(ariba_run, "execute_command", fake_ariba(calls))
+    ex = {"force": False, "keep_output": True}
+    ariba_run.ariba_run("P", config=cfg, extra_config=dict(ex))
+    ariba_run.ariba_run("P", config=cfg, extra_config=dict(ex))
+    assert len(calls) == 4
+    ariba_run.ariba_run("P", config=cfg, extra_config=dict(ex, force=True))   # con force borra y relanza
+    assert len(calls) == 8
+
+
+def test_ariba_run_direct_file_and_missing_db(ariba_project, monkeypatch, tmp_path):
+    proj, cfg = ariba_project
+    calls = []
+    monkeypatch.setattr(ariba_run, "execute_command", fake_ariba(calls))
+    ariba_run.ariba_run("P", config=cfg, extra_config={"file": "x.fasta"})
+    assert calls == [] and not (proj / "ANALYSIS_P" / "ariba_results").exists()
+    cfg["ARIBA_DATABASES"] = {"resfinder": {"path": "ariba/missing"}}
+    ariba_run.ariba_run("P", config=cfg, extra_config={"force": False, "keep_output": True})
+    assert calls == []

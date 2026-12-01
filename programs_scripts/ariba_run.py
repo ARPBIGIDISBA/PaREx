@@ -1,0 +1,277 @@
+"""
+This software is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0).
+More details: https://creativecommons.org/licenses/by-nc-sa/4.0/"
+
+Runs ARIBA on the trimmed reads (FASTQ_Trimmomatic) against each database enabled in ariba.json.
+It runs in parallel to resfinder_run (it does not replace it yet):
+
+    ANALYSIS_<p>/ariba_results/<db>/<sample>/report.tsv          raw ARIBA output
+    ANALYSIS_<p>/ariba_results/<db>/csv_samples/<sample>.*.csv   filtered results
+    ANALYSIS_<p>/ariba_results/<db>/<p>_ariba_<db>_summary.xlsx
+    ANALYSIS_<p>/ariba_results/<p>_ariba_vs_resfinder.xlsx       concordance with resfinder_run
+
+The resfinder database writes the same csv columns as resfinder_run, so process_resfinder_samples
+can summarise it. Databases are built with ariba_prepare_db.py.
+"""
+import os
+import csv
+import glob
+import shutil
+import argparse
+import logging
+import pandas as pd
+from modules.general_functions import read_args, execute_command, run_parallel, threads_per_job
+from modules.general_functions import configure_logs, init_configs
+from generate_excel_run import process_resfinder_samples
+
+logger = logging.getLogger(__name__)
+script_path = os.path.abspath(__file__)
+script_directory = os.path.dirname(script_path)
+config = init_configs(script_directory, "ariba.json", required_keys=["ARIBA_CMD", "ARIBA_DATABASES"])
+
+RESFINDER_HEADER = ["name", "identity", "coverage", "ref_start_pos", "ref_end_pos", "ref_seq_lenght", "coverage",
+                    "ref_id", "query_id", "query_start_pos", "query_end_pos", "ref_acc", "grade", "phenotypes"]
+CARD_HEADER = ["name", "aro", "gene_family", "drug_class", "mechanism", "identity", "coverage", "ref_seq_length",
+               "ctg_cov", "ref_id", "cluster", "flag"]
+
+
+def read_annotations(db_path):
+    path = os.path.join(db_path, "annotations.tsv")
+    if not os.path.exists(path):
+        logger.warning("No annotations.tsv in %s: genes will only carry the ARIBA reference name", db_path)
+        return {}
+    with open(path, newline="") as f:
+        return {row["ref_id"]: row for row in csv.DictReader(f, delimiter="\t")}
+
+
+def read_intrinsic(path):
+    """One gene name (or ARO accession) per line, '#' for comments. Missing file -> nothing filtered."""
+    if not path or not os.path.exists(path):
+        logger.warning("Intrinsic genes file not found: %s. No intrinsic genes will be filtered", path)
+        return set()
+    with open(path) as f:
+        return {line.strip() for line in f if line.strip() and not line.startswith("#")}
+
+
+def parse_report(report_file):
+    """ARIBA report.tsv has one row per variant of each reference found. Collapse to one hit per
+    reference: identity, assembled bases and contig depth are the same in all its rows."""
+    hits = {}
+    with open(report_file, newline="") as f:
+        lines = [l[1:] if l.startswith("#") else l for l in f]
+    for row in csv.DictReader(lines, delimiter="\t"):
+        ref = row.get("ref_name")
+        if not ref or ref in hits or row.get("pc_ident", ".") == ".":
+            continue
+        ref_len = int(row["ref_len"])
+        assembled = int(row["ref_base_assembled"]) if row["ref_base_assembled"] != "." else 0
+        hits[ref] = {
+            "ref_id": ref,
+            "cluster": row.get("cluster", ""),
+            "flag": row.get("flag", ""),
+            "ref_len": ref_len,
+            "identity": float(row["pc_ident"]),
+            "coverage": assembled / ref_len * 100 if ref_len else 0.0,
+            "ctg": row.get("ctg", ""),
+            "ctg_cov": row.get("ctg_cov", ""),
+        }
+    return list(hits.values())
+
+
+def is_full(hit, gene):
+    # Same rule as resfinder_run.filter_output: whole reference covered (crpP always counts as full)
+    return hit["coverage"] >= 100 or gene == "crpP"
+
+
+def resfinder_rows(hits, annotations, intrinsic):
+    full, partial = [], []
+    for hit in hits:
+        ann = annotations.get(hit["ref_id"], {})
+        gene = ann.get("gene") or hit["ref_id"]
+        if gene in intrinsic:
+            continue
+        # query_start/end hold the ARIBA cluster and contig: process_resfinder_samples merges hits
+        # with equal positions and identity, i.e. alleles of the same locus
+        row = [gene, f"{hit['identity']:.2f}", f"{hit['coverage']:.2f}", "", "", hit["ref_len"], f"{hit['coverage']:.2f}",
+               hit["ref_id"], hit["ctg"], hit["cluster"], hit["ctg"], ann.get("accession", ""), "", ann.get("phenotypes", "")]
+        (full if is_full(hit, gene) else partial).append(row)
+    return full, partial
+
+
+def card_rows(hits, annotations, intrinsic):
+    full, partial = [], []
+    for hit in hits:
+        ann = annotations.get(hit["ref_id"], {})
+        gene = ann.get("gene") or hit["ref_id"]
+        if gene in intrinsic or ann.get("aro") in intrinsic:
+            continue
+        row = [gene, ann.get("aro", ""), ann.get("gene_family", ""), ann.get("drug_class", ""), ann.get("mechanism", ""),
+               f"{hit['identity']:.2f}", f"{hit['coverage']:.2f}", hit["ref_len"], hit["ctg_cov"], hit["ref_id"],
+               hit["cluster"], hit["flag"]]
+        (full if is_full(hit, gene) else partial).append(row)
+    return full, partial
+
+
+def write_csv(path, header, rows, decimal_comma):
+    with open(path, "w") as f:
+        f.write(";".join(header) + "\n")
+        for row in rows:
+            line = ";".join(str(v) for v in row)
+            # resfinder_run writes decimal commas (process_resfinder_samples expects them); CARD keeps dots
+            # (its names contain dots) and joins multi-valued ARO fields with " | ", never ";"
+            f.write((line.replace(".", ",") if decimal_comma else line) + "\n")
+
+
+def card_summary(csv_dir):
+    rows = []
+    for file in sorted(glob.glob(os.path.join(csv_dir, "*.fullcoverage.csv"))):
+        sample = os.path.basename(file).replace(".fullcoverage.csv", "")
+        df = pd.read_csv(file, delimiter=";", dtype=str).fillna("")
+
+        def joined(col):
+            values = sorted({v.strip() for cell in df[col] for v in cell.split("|") if v.strip()})
+            return ", ".join(values)
+        rows.append({
+            "STRAIN ID": sample,
+            "CARD_genes": ", ".join(f"{g} ({i}%)" for g, i in zip(df["name"], df["identity"])),
+            "CARD_gene_family": joined("gene_family"),
+            "CARD_drug_class": joined("drug_class"),
+            "CARD_mechanism": joined("mechanism"),
+        })
+    return pd.DataFrame(rows).set_index("STRAIN ID") if rows else None
+
+
+def concordance(resfinder_csv_dir, ariba_csv_dir):
+    """Gene by gene comparison of resfinder_run (assembly) and ARIBA+ResFinder (reads), full coverage hits."""
+    def genes(path):
+        if not os.path.exists(path):
+            return None
+        df = pd.read_csv(path, delimiter=";", dtype=str).fillna("")
+        return dict(zip(df["name"], df["identity"]))
+
+    rows = []
+    samples = {os.path.basename(p).replace(".fullcoverage.csv", "")
+               for d in (resfinder_csv_dir, ariba_csv_dir) for p in glob.glob(os.path.join(d, "*.fullcoverage.csv"))}
+    for sample in sorted(samples):
+        res = genes(os.path.join(resfinder_csv_dir, f"{sample}.fullcoverage.csv"))
+        ari = genes(os.path.join(ariba_csv_dir, f"{sample}.fullcoverage.csv"))
+        if res is None or ari is None:
+            rows.append({"sample": sample, "gene": "", "status": "only ARIBA run" if res is None else "only resfinder run",
+                         "resfinder_identity": "", "ariba_identity": ""})
+            continue
+        for gene in sorted(set(res) | set(ari)):
+            status = "both" if gene in res and gene in ari else ("only resfinder" if gene in res else "only ARIBA")
+            rows.append({"sample": sample, "gene": gene, "status": status,
+                         "resfinder_identity": res.get(gene, ""), "ariba_identity": ari.get(gene, "")})
+    return pd.DataFrame(rows, columns=["sample", "gene", "status", "resfinder_identity", "ariba_identity"])
+
+
+def ariba_run(project_name, config=config, direct_file=None, extra_config={"force": False, "keep_output": True}):
+    '''
+        Runs ARIBA for every sample against each enabled database of ARIBA_DATABASES.
+
+        parameters:
+            project_name (str): Name of the project
+            config (dict): ariba.json + general.json
+            direct_file: not supported, ARIBA needs paired reads
+    '''
+    if direct_file or extra_config.get("file"):
+        logger.error("ARIBA works on paired reads: --file (single assembly) is not supported")
+        return
+
+    samples = read_args(project_name, config)
+    PROJECT_PATH = os.path.join(config["PROJECTS_PATH"], project_name)
+    ANALYSIS_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}")
+    READS_PATH = os.path.join(ANALYSIS_PATH, "FASTQ_Trimmomatic")
+    OUTPUT_PATH = os.path.join(ANALYSIS_PATH, "ariba_results")
+    ARIBA_CMD = config["ARIBA_CMD"]
+    ARIBA_OPTIONS = config.get("ARIBA_OPTIONS", [])
+    threads = [] if "--threads" in ARIBA_OPTIONS else ["--threads", str(threads_per_job(extra_config))]
+
+    for db_name, db in config["ARIBA_DATABASES"].items():
+        if not db.get("enabled", True):
+            continue
+        DB_PATH = os.path.join(config["DATABASE_PATH"], db["path"])
+        if not os.path.isdir(os.path.join(DB_PATH, "ariba_db")):
+            logger.error("ARIBA database %s not found in %s (build it with ariba_prepare_db.py)", db_name, DB_PATH)
+            continue
+        annotations = read_annotations(DB_PATH)
+        intrinsic = read_intrinsic(os.path.join(config["DATABASE_PATH"], db["intrinsic"]) if db.get("intrinsic") else None)
+        DB_OUTPUT = os.path.join(OUTPUT_PATH, db_name)
+        CSV_PATH = os.path.join(DB_OUTPUT, "csv_samples")
+        os.makedirs(CSV_PATH, exist_ok=True)
+        version_file = os.path.join(DB_PATH, "VERSION.txt")
+        if os.path.exists(version_file):
+            shutil.copy(version_file, os.path.join(DB_OUTPUT, "DATABASE_VERSION.txt"))
+
+        def process_sample(sample_name):
+            sample_name = sample_name.strip()
+            r1 = os.path.join(READS_PATH, f"{sample_name}_trim_R1.fastq")
+            r2 = os.path.join(READS_PATH, f"{sample_name}_trim_R2.fastq")
+            if not (os.path.exists(r1) and os.path.exists(r2)):
+                logger.error("Trimmed reads not found for %s (run trimmomatic first): %s %s", sample_name, r1, r2)
+                return
+            out_dir = os.path.join(DB_OUTPUT, sample_name)
+            report = os.path.join(out_dir, "report.tsv")
+            if os.path.exists(report) and not extra_config.get("force"):
+                logger.info("ARIBA %s report for %s already exists, skipping", db_name, sample_name)
+            else:
+                if os.path.isdir(out_dir):
+                    shutil.rmtree(out_dir)  # ariba run refuses an existing output directory
+                command = ARIBA_CMD + ["run"] + threads + ARIBA_OPTIONS + db.get("options", []) + \
+                    [os.path.join(DB_PATH, "ariba_db"), r1, r2, out_dir]
+                logger.info("Running ARIBA %s on %s", db_name, sample_name)
+                if not execute_command(command) or not os.path.exists(report):
+                    logger.error("ARIBA %s failed on sample %s", db_name, sample_name)
+                    return
+            hits = parse_report(report)
+            if db_name == "card":
+                full, partial = card_rows(hits, annotations, intrinsic)
+                header, decimal_comma = CARD_HEADER, False
+            else:
+                full, partial = resfinder_rows(hits, annotations, intrinsic)
+                header, decimal_comma = RESFINDER_HEADER, True
+            write_csv(os.path.join(CSV_PATH, f"{sample_name}.fullcoverage.csv"), header, full, decimal_comma)
+            write_csv(os.path.join(CSV_PATH, f"{sample_name}.partialcoverage.csv"), header, partial, decimal_comma)
+            if not extra_config.get("keep_output", True):
+                # keep only report.tsv, the rest (assemblies, bam) is large
+                for entry in os.listdir(out_dir):
+                    if entry != "report.tsv":
+                        path = os.path.join(out_dir, entry)
+                        shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+
+        run_parallel(process_sample, samples, extra_config.get("jobs", 1))
+
+        df = card_summary(CSV_PATH) if db_name == "card" else process_resfinder_samples(CSV_PATH)
+        if df is not None:
+            summary = os.path.join(DB_OUTPUT, f"{project_name}_ariba_{db_name}_summary.xlsx")
+            with pd.ExcelWriter(summary, engine="openpyxl") as writer:
+                df.to_excel(writer, sheet_name=db_name, index=True)
+            logger.info("Excel file generated %s", summary)
+
+        if db_name == "resfinder":
+            RESFINDER_CSV = os.path.join(ANALYSIS_PATH, "resfinder_results", "csv_samples")
+            if os.path.isdir(RESFINDER_CSV):
+                comparison = os.path.join(OUTPUT_PATH, f"{project_name}_ariba_vs_resfinder.xlsx")
+                concordance(RESFINDER_CSV, CSV_PATH).to_excel(comparison, index=False)
+                logger.info("Concordance with resfinder_run in %s", comparison)
+            else:
+                logger.info("No resfinder_run results to compare with (%s)", RESFINDER_CSV)
+
+    logger.info("ARIBA process finished")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description='Run ARIBA on the trimmed reads of a project.')
+    parser.add_argument('PROJECT_NAME', type=str, help='Nombre del projecto')
+    parser.add_argument('--json-config', type=str, help='Json file in the config directory', default=None)
+    parser.add_argument('--force', action='store_true', help='Run again even if report.tsv exists')
+    parser.add_argument('--keep_output', action='store_true', default=True, help='Keep the output files')
+    parser.add_argument('-j', '--jobs', type=int, default=1, help='Samples processed in parallel')
+
+    args = parser.parse_args()
+    project_name = args.PROJECT_NAME
+    if args.json_config:
+        config = init_configs(script_directory, args.json_config, required_keys=["ARIBA_CMD", "ARIBA_DATABASES"])
+    configure_logs(project_name, "ariba", config)
+    ariba_run(project_name, config, extra_config={"force": args.force, "keep_output": args.keep_output, "jobs": args.jobs})

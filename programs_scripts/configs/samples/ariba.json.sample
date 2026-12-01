@@ -1,0 +1,18 @@
+{
+    "ARIBA_CMD": ["ariba"],
+    "ARIBA_OPTIONS": [],
+    "ARIBA_DATABASES": {
+        "resfinder": {
+            "enabled": true,
+            "path": "ariba/resfinder",
+            "options": [],
+            "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"
+        },
+        "card": {
+            "enabled": true,
+            "path": "ariba/card",
+            "options": [],
+            "intrinsic": "ariba/card/INTRINSIC_PAER_ARO.txt"
+        }
+    }
+}

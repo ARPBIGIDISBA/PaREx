@@ -18,6 +18,7 @@ from programs_scripts.modules.general_functions import read_config, check_projec
 from programs_scripts.trimmomatic_run import trimmomatic_run
 from programs_scripts.SPAdes_run import SPAdes_run
 from programs_scripts.resfinder_run import resfinder_run
+from programs_scripts.ariba_run import ariba_run
 from programs_scripts.oprD_run import oprD_run
 from programs_scripts.piuAD import piuAD_run
 from programs_scripts.mlst_run import mlst_run
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 if __name__ == "__main__":
     OPERATIONS_DEVELOPED = ["create_project", "create_sample_list","resistome", "trimmomatic", "unzip", "novaseq", "projects",
-                             "SPAdes", "resfinder", "oprD", "mlst", "gene_absence", "piuAD",
+                             "SPAdes", "resfinder", "ariba", "oprD", "mlst", "gene_absence", "piuAD",
                               "analyze", "snippy", "PDC", "generate_excel", "generate_pdf"]
     
     parser = argparse.ArgumentParser(description='Execute pipeline scripts.')
@@ -160,6 +161,9 @@ if __name__ == "__main__":
         elif operation == "resfinder":
             logger.info(f"Running resfinder for project {PROJECT_NAME}")
             resfinder_run(PROJECT_NAME, extra_config=extra_config)
+        elif operation == "ariba":
+            logger.info(f"Running ARIBA for project {PROJECT_NAME}")
+            ariba_run(PROJECT_NAME, extra_config=extra_config)
         elif operation == "oprD":
             logger.info(f"Running oprD for project {PROJECT_NAME}")
             oprD_run(PROJECT_NAME, extra_config=extra_config)
