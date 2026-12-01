@@ -8,7 +8,8 @@ import os
 import shutil
 import argparse
 import logging
-from modules.general_functions import read_args, execute_command
+from modules.general_functions import read_args, execute_command, run_parallel
+from modules.general_functions import threads_per_job, memory_per_job_gb, with_option
 from modules.general_functions import configure_logs, init_configs
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,11 @@ def SPAdes_run(project_name, config=config, extra_config={"force": False, "keep_
     OUTPUT_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "denovo_assemblies_SPAdes")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
-    for sample_name in samples:
+    # Hilos y memoria por muestra según -j (lo que traiga SPADES_OPTIONS tiene prioridad)
+    SPADES_OPTIONS = with_option(SPADES_OPTIONS, "-t", threads_per_job(extra_config), "--threads")
+    SPADES_OPTIONS = with_option(SPADES_OPTIONS, "-m", memory_per_job_gb(extra_config), "--memory")
+
+    def process(sample_name):
         # Limpiar por si hay espacios en blanco
         sample_name = sample_name.strip()
         logger.info("Processing %s", sample_name)
@@ -93,12 +98,14 @@ def SPAdes_run(project_name, config=config, extra_config={"force": False, "keep_
                     execute = False
                     
         if execute:
-            old_file_path = os.path.join(OUTPUT_PATH, "contigs.fasta")
+            # Un directorio de trabajo por muestra: con -j > 1 varias muestras ensamblan a la vez
+            WORK_PATH = os.path.join(OUTPUT_PATH, f"{sample_name}_SPAdes")
+            old_file_path = os.path.join(WORK_PATH, "contigs.fasta")
             new_file_path = os.path.join(OUTPUT_PATH, f"{sample_name}.SPAdes.denovoassembly.fasta")
             result = False
 
             if not os.path.exists(new_file_path) or extra_config["force"]:
-                command = ["python3", SPADES_PROGRAM_PATH, "-o", OUTPUT_PATH, "-1", input_r1_path, "-2", input_r2_path] + SPADES_OPTIONS
+                command = ["python3", SPADES_PROGRAM_PATH, "-o", WORK_PATH, "-1", input_r1_path, "-2", input_r2_path] + SPADES_OPTIONS
                 result = execute_command(command)
 
                 if result:
@@ -108,11 +115,17 @@ def SPAdes_run(project_name, config=config, extra_config={"force": False, "keep_
 
                     shutil.move(old_file_path, new_file_path)
                     logger.info(f"Rename files for other analysis {new_file_path}")
+                    # El log queda fuera de WORK_PATH para que sobreviva a la limpieza (keep_output=False)
+                    spades_log = os.path.join(WORK_PATH, "spades.log")
+                    if os.path.exists(spades_log):
+                        shutil.copy(spades_log, os.path.join(OUTPUT_PATH, f"{sample_name}.spades.log"))
                 else:
                     logger.error("SPAdes assembly failed")
             else:
                 logger.warning(f"File {new_file_path} already exists, skipping")
-            
+
+    run_parallel(process, samples, extra_config.get("jobs", 1))
+
     # Clear output files
     if not extra_config["keep_output"]:
         for file_ in os.listdir(OUTPUT_PATH):

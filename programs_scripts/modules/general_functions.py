@@ -83,6 +83,31 @@ def read_args(project_name, config):
         sys.exit(1)
 
     
+def threads_per_job(extra_config):
+    """CPU threads for each sample when `jobs` samples run at once: the --threads budget
+    (default: every CPU) split between the jobs, at least 1."""
+    total = extra_config.get("threads") or os.cpu_count() or 1
+    return max(1, int(total) // max(1, int(extra_config.get("jobs", 1) or 1)))
+
+
+def memory_per_job_gb(extra_config, fraction=0.85, minimum=4):
+    """RAM limit in GB for each sample (SPAdes -m): `fraction` of the machine RAM split between the jobs."""
+    try:
+        with open("/proc/meminfo") as f:
+            total_kb = next(int(l.split()[1]) for l in f if l.startswith("MemTotal:"))
+    except (OSError, StopIteration, ValueError):
+        return None
+    jobs = max(1, int(extra_config.get("jobs", 1) or 1))
+    return max(minimum, int(total_kb / 1024 / 1024 * fraction) // jobs)
+
+
+def with_option(options, flag, value, *aliases):
+    """Return options + [flag, value] unless the user already set flag (or an alias) in the config."""
+    if any(o in options for o in (flag,) + aliases) or value is None:
+        return list(options)
+    return list(options) + [flag, str(value)]
+
+
 def run_parallel(func, items, jobs=1):
     """Apply func to each item and return the results in input order.
 

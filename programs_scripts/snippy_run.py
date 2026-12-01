@@ -8,7 +8,8 @@ This script is used to run the snippy program to get the polymorphisms of the sa
 import os
 import argparse
 import logging
-from modules.general_functions import read_args, execute_command
+from modules.general_functions import read_args, execute_command, run_parallel
+from modules.general_functions import threads_per_job, memory_per_job_gb, with_option
 from modules.general_functions import configure_logs, init_configs
 import re
 import pandas as pd
@@ -346,7 +347,11 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
     OUTPUT_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "snippy_results")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
-    for sample_name in samples:
+    # Hilos por muestra según -j (lo que traiga SNIPPY_OPTIONS tiene prioridad)
+    SNIPPY_OPTIONS = with_option(SNIPPY_OPTIONS, "--cpus", threads_per_job(extra_config))
+    SNIPPY_OPTIONS = with_option(SNIPPY_OPTIONS, "--ram", memory_per_job_gb(extra_config))
+
+    def process(sample_name):
         # Limpiar por si hay espacios en blanco
         if direct_file:
             ORIGINAL_FILE = sample_name
@@ -408,6 +413,8 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
         if result:
             logger.info("Snippy process for %s finished", sample_name)
             process_output(VCF_FILE, sample_name, OUTPUT_PATH)
+
+    run_parallel(process, samples, extra_config.get("jobs", 1))
 
     combined_excel_files(samples, OUTPUT_PATH, generate_full_hyperresistome=extra_config["add_full_hyperresistome"])
 

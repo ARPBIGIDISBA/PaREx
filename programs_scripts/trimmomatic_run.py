@@ -8,7 +8,7 @@ import os
 import shutil
 import argparse
 import logging
-from modules.general_functions import read_args, execute_command
+from modules.general_functions import read_args, execute_command, run_parallel, threads_per_job
 from modules.general_functions import configure_logs, init_configs
 
 
@@ -50,11 +50,14 @@ def trimmomatic_run(project_name, config=config, extra_config={"force": False, "
     OUTPUT_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "FASTQ_Trimmomatic")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
-    for sample_name in samples:
+    # -threads va justo después de PE; si el config ya lo trae, manda el config
+    THREADS = [] if "-threads" in TRIMMOMATIC_OPTIONS else ["-threads", str(threads_per_job(extra_config))]
+
+    def process(sample_name):
         # Limpiar por si hay espacios en blanco
         sample_name = sample_name.strip()
         logger.info("Processing %s", sample_name)
-        
+
         # Crear los paths de entrada y salida
         input_r1_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R1_001.fastq.gz")
         input_r2_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R2_001.fastq.gz")
@@ -66,7 +69,7 @@ def trimmomatic_run(project_name, config=config, extra_config={"force": False, "
             if not os.path.exists(input_r1_path) or not os.path.exists(input_r2_path):
                 logger.error(f"The fastq.gz or fastq file for {sample_name} don't exist")
                 logger.error(f"One of this files does not exist:\n {input_r1_path}\n {input_r2_path} \n ")
-                continue
+                return
         
         if zipped:
             output_files = [os.path.join(OUTPUT_PATH, f"{sample_name}_trim_{file}.fastq.gz") for file in ["1P", "1U", "2P", "2U"]]
@@ -74,11 +77,13 @@ def trimmomatic_run(project_name, config=config, extra_config={"force": False, "
             output_files = [os.path.join(OUTPUT_PATH, f"{sample_name}_trim_{file}.fastq") for file in ["1P", "1U", "2P", "2U"]]
 
         
-        if all([os.path.exists(file) for file in output_files]) and not extra_config["force"]:
+        # Tras una ejecución solo quedan los pareados, renombrados y descomprimidos (_trim_R1/_trim_R2.fastq)
+        final_files = [os.path.join(OUTPUT_PATH, f"{sample_name}_trim_{r}.fastq") for r in ("R1", "R2")]
+        if all(os.path.exists(file) for file in final_files) and not extra_config["force"]:
             logger.info(f"Files for {sample_name} already exist, skipping")
         else:
             # Ejecutar Trimmomatic
-            command = ["java", "-jar", TRIMMOMATIC_JAR_PATH, "PE",
+            command = ["java", "-jar", TRIMMOMATIC_JAR_PATH, "PE"] + THREADS + [
                     input_r1_path, input_r2_path] + output_files + TRIMMOMATIC_OPTIONS
             
             result = execute_command(command)
@@ -132,6 +137,8 @@ def trimmomatic_run(project_name, config=config, extra_config={"force": False, "
 
             else:
                 logger.error("There is an error in Trimmomatic execution, check the log files")
+
+    run_parallel(process, samples, extra_config.get("jobs", 1))
 
 
 if __name__ == "__main__":
