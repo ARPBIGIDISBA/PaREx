@@ -154,3 +154,42 @@ def test_oprd_blast_failure_does_not_crash(tmp_path, assembly, oprd_db, monkeypa
     monkeypatch.setattr(oprD_run, "execute_command", lambda cmd: False)
     rows = run_oprd(tmp_path, assembly)
     assert rows[1][:3] == ["S01", "deleted", "deleted"]
+
+
+def test_oprd_missing_start_codon_is_not_wild_type(tmp_path, assembly, oprd_db, fake_blast):
+    r = fake_blast("oprD_run")
+    # el alineamiento empieza en el nt 4: los 3 primeros (ATG) no casan, el resto es idéntico salvo 1 SNP
+    # cobertura 39/42 = 93 % (> 90 %), como WS11 (99,8 %): sin el chequeo de extremos saldría WT por la proteína
+    ref = "AAACCCGGG" * 4 + "TTT"
+    snp = ref[:5] + "G" + ref[6:]
+    r["oprD_PA14_nucleotide.fasta"] = (42, [[hsp(ref, snp, "|||||." + "|" * 33, query_from=4, bit_score=500)]])
+    r["oprD_PA14_protein.fasta"] = (14, [[hsp("KPGKPGKPGKPGF", "KPGKPGKPGKPGF", "KPGKPGKPGKPGF", query_from=2)]])
+    rows = run_oprd(tmp_path, assembly)
+    assert rows[1][2] == "PA14"
+    assert rows[1][1] == "Not complete (4-42)"  # criterio de Carla (2026-12-01): como antes de dic-2025
+
+
+# ---- "Not complete" también en piuAD, gene_absence y PDC (decisión del usuario, 2026-12-01) ----
+# Hit con cobertura alta (93 %) pero sin los 3 primeros nt de la referencia (codón de inicio).
+
+NC_REF = "AAACCCGGG" * 4 + "TTT"
+NC_SNP = NC_REF[:5] + "G" + NC_REF[6:]
+NC_HIT = (42, [[hsp(NC_REF, NC_SNP, "|||||." + "|" * 33, query_from=4, bit_score=500)]])
+NC_PROT = (14, [[hsp("KPGKPGKPGKPGF", "KPGKPGKPGKPGF", "KPGKPGKPGKPGF", query_from=2)]])
+
+
+def test_piuad_missing_start_codon_is_not_complete(tmp_path, assembly, piu_db, fake_blast):
+    r = fake_blast("piuAD")
+    r["PA4514_piuA.fasta"] = NC_HIT
+    rows = run_piu(tmp_path, assembly)
+    assert rows[1][:3] == ["S01", "Not complete (4-42)", "piuA"]
+    assert len(rows[1]) == len(rows[0])
+
+
+def test_gene_absence_incomplete_gene_is_not_complete(tmp_path, assembly, ga_db, fake_blast):
+    r = fake_blast("gene_absence_run")
+    r["PA2020.fasta"] = NC_HIT
+    r["PA4522.fasta"] = (12, [[hsp(WT, WT, MID_WT)]])
+    row = run_ga(tmp_path, assembly)
+    assert row["PA2020"] == "Not complete (4-42)"
+    assert row["PA4522"] == "" and row["PA4522b"] == ""

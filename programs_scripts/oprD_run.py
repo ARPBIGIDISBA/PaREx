@@ -128,7 +128,7 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
                     logger.debug("-----------------------------------------------")
                     logger.debug("--- Nucleotide analysis %s ----------------", sample_name)
                     logger.debug("-----------------------------------------------")
-                    results = analize_sample(output_file_nucleotide, name, "nucleotide")
+                    results = analize_sample(output_file_nucleotide, name, "nucleotide", check_ends=True)
                     gaps = results["gaps"]
                     bit_score = results["bit_score"]
                     identity = results["identity"]
@@ -144,7 +144,8 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
                         max_bitscore["identity"] = identity
                         max_bitscore["hsps"] = results["hsps"]
                         max_bitscore["differences"] = results["differences"]
-                    
+                        max_bitscore["not_complete"] = results.get("not_complete", False)
+
                 else:
                     if not normal_output and not only_output:
                         logger.error("oprD failed assembly failed on sample %s", sample_name)
@@ -154,6 +155,9 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
             if max_bitscore["gaps"] == -1:
                 logger.warning("oprD failed assembly failed on sample %s", sample_name)
                 results_data.append([sample_name, "deleted", "deleted", max_bitscore["value"], max_bitscore["gaps"], max_bitscore["identity"]])
+            elif max_bitscore.get("not_complete"):
+                # p. ej. codón de inicio perdido (WS11/WS12): no se da por WT aunque la proteína case
+                results_data.append([sample_name, ",".join(max_bitscore["differences"]), max_bitscore["name"], max_bitscore["value"], max_bitscore["gaps"], max_bitscore["identity"]])
             elif max_bitscore["gaps"] == 0 and max_bitscore["identity"] == 100:
                 logger.info("This is a Wild Type (WT). No gaps in nucleotide")
                 logger.info("***********************************************")  

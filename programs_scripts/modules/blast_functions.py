@@ -94,9 +94,11 @@ def read_output(json_file):
     return data
 
 
-def analize_sample(json_file, name, nucleotide_protein = "nucleotide", cover_limit=90):
+def analize_sample(json_file, name, nucleotide_protein = "nucleotide", cover_limit=90, check_ends=False):
     """
-    This function is used to analyze the sample using the provided json file
+    This function is used to analyze the sample using the provided json file.
+    check_ends (nucleotide only): if the best hit does not cover the first and last base of the query
+    (e.g. start codon lost), return "Not complete (from-to)" with not_complete=True.
     """
     protein_data = read_output(json_file)
     logger.debug("Analyzing sample %s", name)
@@ -144,14 +146,18 @@ def analize_sample(json_file, name, nucleotide_protein = "nucleotide", cover_lim
                             logger.warning("Coverage %.2f%% below limit %.2f%% for %s", best_match["cover"], cover_limit, name)
                             return {"gaps": -1, "bit_score": -1, "identity": -1, "hsps": [], "differences": ["deleted"]}
 
-                        # if query_from > 1 or query_to < query_len:
-                        #     return {
-                        #         "gaps": -1,
-                        #         "bit_score": bit_score,
-                        #         "identity": -1,
-                        #         "hsps": [],
-                        #         "differences": f"Not complete ({query_from}-{query_to})"
-                        #     }
+                        query_from = best_match["hsps"]["query_from"]
+                        query_to = best_match["hsps"]["query_to"]
+                        if check_ends and (query_from > 1 or query_to < query_len):
+                            logger.warning("%s: hit not complete (%d-%d of %d)", name, query_from, query_to, query_len)
+                            return {
+                                "gaps": best_match["hsps"]["gaps"],
+                                "bit_score": best_match["bit_score"],
+                                "identity": best_match["identity"],
+                                "hsps": best_match["hsps"],
+                                "differences": [f"Not complete ({query_from}-{query_to})"],
+                                "not_complete": True
+                            }
                         return {
                             "gaps": best_match["hsps"]["gaps"],
                             "bit_score": best_match["bit_score"],

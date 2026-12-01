@@ -37,7 +37,7 @@ def run_pdc(tmp_path, monkeypatch):
             return True
         monkeypatch.setattr(PDC_run, "execute_command", fake_exec)
 
-        def fake_analize(json_file, name, mode, cover_limit=90):
+        def fake_analize(json_file, name, mode, cover_limit=90, **kwargs):
             return dict(nt_result) if mode == "nucleotide" else dict(protein_results.get(name, NO_HIT))
         monkeypatch.setattr(PDC_run, "analize_sample", fake_analize)
 
@@ -98,3 +98,13 @@ def test_pdc1_protein_blast_runs_once(run_pdc):
     fn, calls = run_pdc
     fn(NT_OK, {"PDC-1": hit(800), "PDC-3": hit(900)})
     assert sum(c.endswith("PDC-1.fasta") for c in calls) == 1
+
+
+def test_pdc1_nucleotide_not_complete(run_pdc):
+    # PDC-1nt sin los primeros nt de la referencia -> "Not complete (desde-hasta)", no se clasifica por proteína
+    fn, _ = run_pdc
+    nt = hit(1000, identity=99.5, diffs=["Not complete (4-1194)"])
+    nt["not_complete"] = True
+    rows = fn(nt, {"PDC-1": hit(800), "PDC-3": hit(900, identity=100)})
+    assert rows[0][1:3] == ["Not complete (4-1194)", "Not complete"]
+    assert len(rows[0]) == len(HEADER)

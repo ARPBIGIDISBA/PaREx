@@ -109,7 +109,7 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
                     logger.debug("***********************************************")
                     logger.debug(" Gene Absence Analysis sample %s againts %s", sample_name, gene_name)
                     logger.debug("***********************************************")
-                    results = analize_sample(output_file, gene_name, "nucleotide")
+                    results = analize_sample(output_file, gene_name, "nucleotide", check_ends=True)
                     gaps = results["gaps"]
                     bit_score = results["bit_score"]
                     identity = results["identity"]
@@ -135,6 +135,11 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
                                     row.append("")
                             else:
                                 row.append("Gene absence analysis failed on sample {}".format(sample_name))
+                    elif results.get("not_complete"):
+                        # gen presente pero sin cubrir los extremos (p. ej. codón de inicio perdido)
+                        row.append(",".join(differences))
+                        for extra in gene["extra"]:
+                            row.append("")
                     else:
                         logger.debug("Gene present Gaps: {}, Bit score: {}, Identity: {:.2f}%".format(gaps, bit_score, identity))
                         row.append("")

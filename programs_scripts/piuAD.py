@@ -124,7 +124,7 @@ def piuAD_run(project_name, config=config, only_output = False, direct_file = No
                     logger.debug("-----------------------------------------------")
                     logger.debug("--- Nucleotide analysis %s ----------------", sample_name)
                     logger.debug("-----------------------------------------------")
-                    results = analize_sample(output_file_nucleotide, name, "nucleotide")
+                    results = analize_sample(output_file_nucleotide, name, "nucleotide", check_ends=True)
                     gaps = results["gaps"]
                     bit_score = results["bit_score"]
                     identity = results["identity"]
@@ -142,6 +142,7 @@ def piuAD_run(project_name, config=config, only_output = False, direct_file = No
                         max_bitscore["differences"] = results["differences"]
                         max_bitscore["result"] = fast_file_compare["result"]
                         max_bitscore["reference"] = fast_file_compare
+                        max_bitscore["not_complete"] = results.get("not_complete", False)
                     
                 else:
                     if not normal_output and not only_output:
@@ -160,6 +161,9 @@ def piuAD_run(project_name, config=config, only_output = False, direct_file = No
             if max_bitscore["gaps"] == -1:
                 logger.warning("piuAD failed assembly failed on sample %s", sample_name)
                 logger.warning(max_bitscore)
+                results_data.append([sample_name, ",".join(max_bitscore["differences"]), piuAD, max_bitscore["gaps"], max_bitscore["identity"]])
+            elif max_bitscore.get("not_complete"):
+                # p. ej. codón de inicio perdido: no se da por WT aunque la proteína case
                 results_data.append([sample_name, ",".join(max_bitscore["differences"]), piuAD, max_bitscore["gaps"], max_bitscore["identity"]])
             elif max_bitscore["gaps"] == 0 and max_bitscore["identity"] == 100:
                 logger.info("This is a Wild Type (WT). No gaps in nucleotide")

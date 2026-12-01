@@ -205,7 +205,7 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
             result = run_blast(sample_name, outputname, PDC1N_PATH, OUTPUT_PATH, SPADES_FILE, tblastn=False, BLAST_OPTIONS=["-evalue", "10"])
             if result:
                 output_file_nucleotide = os.path.join(OUTPUT_PATH, "outputs", f"{sample_name}_{outputname}.json")
-                results = analize_sample(output_file_nucleotide, outputname, "nucleotide", cover_limit=0)
+                results = analize_sample(output_file_nucleotide, outputname, "nucleotide", cover_limit=0, check_ends=True)
                 differences_nt = results["differences"]
                 # Check if array or string
                 if isinstance(differences_nt, str):
@@ -239,7 +239,11 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
                                 logger.debug("Nucleotide PDC-1 Functional deletion detected: %s", diff)
                                 logger.debug("Deletion number %s is multiple of 3", del_number)
                 
-                if non_functional:
+                if results.get("not_complete"):
+                    # PDC-1nt sin cubrir los extremos (p. ej. codón de inicio perdido): no se clasifica por proteína
+                    logger.info("Nucleotide PDC-1 not complete in sample %s: %s", sample_name, ",".join(differences_nt))
+                    results_data.append([sample_name, ",".join(differences_nt), "Not complete", results["bit_score"], results["gaps"], results["identity"]])
+                elif non_functional:
                     logger.info("Nucleotide PDC-1 Non-Functional detected in sample %s", sample_name)
                     results_data.append([sample_name, f"Non-Functional ({','.join(differences_nt)})","Non-Functional", results["bit_score"], results["gaps"], results["identity"]])
 
