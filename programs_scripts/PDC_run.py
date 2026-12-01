@@ -1,6 +1,6 @@
 """
-This software is licensed under the Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0).
-More details: https://creativecommons.org/licenses/by-nc/4.0/"
+This software is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0).
+More details: https://creativecommons.org/licenses/by-nc-sa/4.0/"
 
 This script is used to run the PDC program to compare the nucleotide sequences with the protein sequences
 """

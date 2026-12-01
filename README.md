@@ -232,7 +232,7 @@ López-Causapé C, et al. *Pa*REx: an open-source pipeline for the automated ana
 
 ## License
 
-This pipeline is distributed under the [CC BY-NC-ND 4.0 License](http://creativecommons.org/licenses/by-nc-nd/4.0/).
+This pipeline is distributed under the [CC BY-NC-SA 4.0 License](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
 ## Contact
 
