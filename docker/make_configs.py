@@ -7,8 +7,8 @@ PROGRAMS = os.environ.get("PROGRAMS", "/opt/programs")
 OVERRIDES = {
     "PROJECTS_PATH": "/data/Projects",
     "DATABASE_PATH": "/data/PaREX-databases",
-    "TRIMMOMATIC_JAR_PATH": f"{PROGRAMS}/Trimmomatic-0.39/trimmomatic-0.39.jar",
-    "SPADES_PATH": f"{PROGRAMS}/SPAdes-3.15.5/bin/spades.py",
+    "TRIMMOMATIC_JAR_PATH": f"{PROGRAMS}/Trimmomatic/trimmomatic.jar",
+    "SPADES_PATH": f"{PROGRAMS}/SPAdes/bin/spades.py",
     "RESFINDER_PATH": f"{PROGRAMS}/resfinder/src/resfinder",
     "SNIPPY_PATH": f"{PROGRAMS}/snippy/bin/snippy",
     "MLST_PATH": f"{PROGRAMS}/mlst/bin/mlst",
