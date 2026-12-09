@@ -392,7 +392,10 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
                     logger.warning("Files used: %s %s", input_r1_path, input_r2_path)
                     execute = False
 
-        
+        if not execute:
+            logger.error("No FASTQ found for %s (trimmed or raw); skipping snippy", sample_name)
+            return
+
         OUTPUT_RESULTS = os.path.join(OUTPUT_PATH, "output", sample_name)
         os.makedirs(OUTPUT_RESULTS, exist_ok=True)
         VCF_FILE = os.path.join(OUTPUT_RESULTS, f"snps.vcf")
