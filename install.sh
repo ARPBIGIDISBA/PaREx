@@ -29,6 +29,7 @@ read -p "Install Resfinder? (y/n): " INSTALL_RESFINDER
 # read -p "Install SeqMonk? (y/n): " INSTALL_SEQMONK
 read -p "Install Snippy? (y/n): " INSTALL_SNIPPY
 read -p "Install MLST? (y/n): " INSTALL_MLST
+read -p "Install ARIBA? (y/n): " INSTALL_ARIBA
 
 # Update the system and install dependencies
 echo "🔄 Updating the system and installing dependencies..."
@@ -178,4 +179,17 @@ if [[ "$INSTALL_MLST" == "y" ]]; then
     echo "✅ MLST and Any2Fasta symlinks created." || echo "❌ Error creating symlinks."
 
     echo "🎉 MLST installed successfully."
+fi
+
+if [[ "$INSTALL_ARIBA" == "y" ]]; then
+    # ARIBA 2.14.6 (bioconda) in a self-contained env at $INSTALL_DIR/ariba via micromamba (no sudo, no conda init).
+    # ARIBA_CMD in configs/ariba.json: ["$INSTALL_DIR/micromamba/bin/micromamba", "run", "-p", "$INSTALL_DIR/ariba", "ariba"]
+    echo "📥 Installing ARIBA..."
+    cd "$INSTALL_DIR"
+    mkdir -p micromamba && \
+    curl -sSL https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C micromamba bin/micromamba && \
+    MAMBA_ROOT_PREFIX="$INSTALL_DIR/micromamba/root" "$INSTALL_DIR/micromamba/bin/micromamba" create -y \
+        -p "$INSTALL_DIR/ariba" -c conda-forge -c bioconda ariba=2.14.6 && \
+    (cd /tmp && "$INSTALL_DIR/micromamba/bin/micromamba" run -p "$INSTALL_DIR/ariba" ariba version | grep -q "Everything looks OK: True") && \
+    echo "🎉 ARIBA installed successfully." || echo "❌ Error installing ARIBA."
 fi

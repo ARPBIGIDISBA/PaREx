@@ -142,6 +142,18 @@ def test_parse_report_collapses_variant_rows(tmp_path):
     assert hits["refD"]["coverage"] == 0
 
 
+def test_parse_report_keeps_best_contig(tmp_path):
+    # one reference split over several contigs (WS8 blaOXA-2: 117, 126 and 828/828 bases): keep the full one
+    f = report(tmp_path / "report.tsv", [
+        hit_row("refA", ref_len=828, assembled=117, ident="100.0", ctg="c.ctg.1"),
+        hit_row("refA", ref_len=828, assembled=828, ident="99.0", ctg="c.ctg.2"),
+        hit_row("refA", ref_len=828, assembled=828, ident="100.0", ctg="c.ctg.3"),
+        hit_row("refA", ref_len=828, assembled=126, ident="100.0", ctg="c.ctg.4"),
+    ])
+    (hit,) = ariba_run.parse_report(f)
+    assert hit["coverage"] == 100 and hit["identity"] == 100.0 and hit["ctg"] == "c.ctg.3"
+
+
 def test_resfinder_rows_full_partial_intrinsic():
     hits = [{"ref_id": "r1", "cluster": "c1", "flag": "", "ref_len": 800, "identity": 99.5, "coverage": 100.0,
              "ctg": "ctg1", "ctg_cov": "30"},
@@ -276,3 +288,17 @@ def test_ariba_run_direct_file_and_missing_db(ariba_project, monkeypatch, tmp_pa
     cfg["ARIBA_DATABASES"] = {"resfinder": {"path": "ariba/missing"}}
     ariba_run.ariba_run("P", config=cfg, extra_config={"force": False, "keep_output": True})
     assert calls == []
+
+
+def test_read_annotations_follows_ariba_rename(tmp_path):
+    # ariba prepareref renames refs again ('-' -> '_') and report.tsv uses the new names
+    db = tmp_path / "db"
+    (db / "ariba_db").mkdir(parents=True)
+    (db / "annotations.tsv").write_text("ref_id\tgene\taccession\n"
+                                        "ant_2__-Ia_6_AJ871915\tant(2'')-Ia\tAJ871915\n"
+                                        "blaOXA50_1_AY306130\tblaOXA-50\tAY306130\n")
+    (db / "ariba_db" / "00.rename_info").write_text("ant_2__-Ia_6_AJ871915\tant_2____Ia_6_AJ871915\n")
+    ann = ariba_run.read_annotations(str(db))
+    assert ann["ant_2____Ia_6_AJ871915"]["gene"] == "ant(2'')-Ia"
+    assert ann["ant_2__-Ia_6_AJ871915"]["gene"] == "ant(2'')-Ia"
+    assert ann["blaOXA50_1_AY306130"]["gene"] == "blaOXA-50"

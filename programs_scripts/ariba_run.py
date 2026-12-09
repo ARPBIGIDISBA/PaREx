@@ -41,7 +41,16 @@ def read_annotations(db_path):
         logger.warning("No annotations.tsv in %s: genes will only carry the ARIBA reference name", db_path)
         return {}
     with open(path, newline="") as f:
-        return {row["ref_id"]: row for row in csv.DictReader(f, delimiter="\t")}
+        annotations = {row["ref_id"]: row for row in csv.DictReader(f, delimiter="\t")}
+    # ariba prepareref renames refs again ('-' -> '_', ...) and report.tsv uses those names: alias them
+    rename_info = os.path.join(db_path, "ariba_db", "00.rename_info")
+    if os.path.exists(rename_info):
+        with open(rename_info) as f:
+            for line in f:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) == 2 and parts[0] in annotations:
+                    annotations[parts[1]] = annotations[parts[0]]
+    return annotations
 
 
 def read_intrinsic(path):
@@ -54,18 +63,21 @@ def read_intrinsic(path):
 
 
 def parse_report(report_file):
-    """ARIBA report.tsv has one row per variant of each reference found. Collapse to one hit per
-    reference: identity, assembled bases and contig depth are the same in all its rows."""
+    """ARIBA report.tsv has one row per variant and per contig of each reference found. Collapse to one
+    hit per reference, keeping the contig with most assembled bases (then highest identity)."""
     hits = {}
     with open(report_file, newline="") as f:
         lines = [l[1:] if l.startswith("#") else l for l in f]
     for row in csv.DictReader(lines, delimiter="\t"):
         ref = row.get("ref_name")
-        if not ref or ref in hits or row.get("pc_ident", ".") == ".":
+        if not ref or row.get("pc_ident", ".") == ".":
             continue
         ref_len = int(row["ref_len"])
         assembled = int(row["ref_base_assembled"]) if row["ref_base_assembled"] != "." else 0
+        if ref in hits and (hits[ref]["assembled"], hits[ref]["identity"]) >= (assembled, float(row["pc_ident"])):
+            continue
         hits[ref] = {
+            "assembled": assembled,
             "ref_id": ref,
             "cluster": row.get("cluster", ""),
             "flag": row.get("flag", ""),
