@@ -126,3 +126,10 @@ def test_add_piuAD_snippy_without_PA4514_is_noop(tmp_path):
     f.write_text("sample_name;piuA/D;piuA/D_REFERENCE\nS01;piuD;PAO1\n")
     combined = pd.DataFrame({"A": ["a"]}, index=["S01"])
     assert list(add_piuAD_results(str(f), combined, snippy_run=True).columns) == ["A"]
+
+
+def test_process_resfinder_gentamicin_only_is_aminoglycoside(tmp_path, monkeypatch):
+    # regresión: buscaba 'gentamycin' y aac(3)-Ia/Ib/Id... acababan en 'other'
+    write_sample(tmp_path, "S03", [region("aac(3)-Ia", phenotypes=("gentamicin",))], monkeypatch, tmp_path / "db")
+    df = process_resfinder_samples(str(tmp_path))
+    assert df.loc["S03", "aminoglycoside"] == "aac(3)-Ia (100.00%)"
