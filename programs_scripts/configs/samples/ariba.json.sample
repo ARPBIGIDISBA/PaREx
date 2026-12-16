@@ -1,6 +1,7 @@
 {
     "ARIBA_CMD": ["ariba"],
     "ARIBA_OPTIONS": [],
+    "VALID_FLAGS": [27, 155, 539, 655, 667],
     "ARIBA_DATABASES": {
         "resfinder": {
             "enabled": true,

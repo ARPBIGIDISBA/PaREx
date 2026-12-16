@@ -109,7 +109,8 @@ def test_build_prepareref_replaces_previous_db(tmp_path, resfinder_src, monkeypa
 # ------------------------------- ariba_run: report -------------------------------
 
 REPORT_COLS = ["ariba_ref_name", "ref_name", "gene", "var_only", "flag", "reads", "cluster", "ref_len",
-               "ref_base_assembled", "pc_ident", "ctg", "ctg_len", "ctg_cov", "known_var"]
+               "ref_base_assembled", "pc_ident", "ctg", "ctg_len", "ctg_cov", "known_var", "var_type", "var_seq_type",
+               "known_var_change", "has_known_var", "ref_ctg_change", "ref_ctg_effect"]
 
 
 def report(path, rows):
@@ -123,62 +124,78 @@ def report(path, rows):
     return str(path)
 
 
-def hit_row(ref, ref_len=800, assembled=800, ident="99.5", cluster="cl1", ctg="cl1.l15.c4.ctg.1"):
+def hit_row(ref, ref_len=800, assembled=800, ident="99.5", cluster="cl1", ctg="cl1.l15.c4.ctg.1", flag="27",
+            change=".", seq_type="."):
     return {"ref_name": ref, "cluster": cluster, "ref_len": ref_len, "ref_base_assembled": assembled,
-            "pc_ident": ident, "ctg": ctg}
+            "pc_ident": ident, "ctg": ctg, "flag": flag, "ref_ctg_change": change, "var_seq_type": seq_type}
 
 
-def test_parse_report_collapses_variant_rows(tmp_path):
+def hit(ref_id, flag=27, identity=100.0, coverage=100.0, mutations=()):
+    return {"ref_id": ref_id, "cluster": "c", "flag": flag, "ref_len": 800, "identity": identity, "coverage": coverage,
+            "ctg": "k", "ctg_cov": "30", "mutations": list(mutations)}
+
+
+def test_parse_report_keeps_variants_as_mutations(tmp_path):
     f = report(tmp_path / "report.tsv", [
-        hit_row("refA"), hit_row("refA"),                         # varias filas por variante: una sola
+        hit_row("refA", flag="539", change="P162A", seq_type="p"),     # una fila por variante: un hit con todas
+        hit_row("refA", flag="539", change="G240S", seq_type="p"),
+        hit_row("refA", flag="539", change="A12T", seq_type="n"),      # cambio de nucleótido: no es mutación traducida
+        hit_row("refA", flag="539", change="P162A", seq_type="p"),     # repetida: una vez
         hit_row("refB", ref_len=1000, assembled=500, ident="98"),
-        hit_row("refC", ident="."),                               # sin ensamblar: se ignora
+        hit_row("refC", ident=".", flag="64"),                         # sin ensamblar: se ignora
         hit_row("refD", assembled="."),
     ])
     hits = {h["ref_id"]: h for h in ariba_run.parse_report(f)}
     assert set(hits) == {"refA", "refB", "refD"}
+    assert hits["refA"]["mutations"] == ["P162A", "G240S"] and hits["refA"]["flag"] == 539
     assert hits["refA"]["coverage"] == 100 and hits["refA"]["identity"] == 99.5
-    assert hits["refB"]["coverage"] == 50
+    assert hits["refB"]["coverage"] == 50 and hits["refB"]["mutations"] == []
     assert hits["refD"]["coverage"] == 0
 
 
-def test_parse_report_keeps_best_contig(tmp_path):
-    # one reference split over several contigs (WS8 blaOXA-2: 117, 126 and 828/828 bases): keep the full one
+def test_parse_report_keeps_every_contig(tmp_path):
+    # WS8 blaOXA-2: one reference over three contigs (flag 15, region assembled twice): no row is merged away
     f = report(tmp_path / "report.tsv", [
-        hit_row("refA", ref_len=828, assembled=117, ident="100.0", ctg="c.ctg.1"),
-        hit_row("refA", ref_len=828, assembled=828, ident="99.0", ctg="c.ctg.2"),
-        hit_row("refA", ref_len=828, assembled=828, ident="100.0", ctg="c.ctg.3"),
-        hit_row("refA", ref_len=828, assembled=126, ident="100.0", ctg="c.ctg.4"),
+        hit_row("refA", ref_len=828, assembled=117, ctg="c.ctg.1", flag="15"),
+        hit_row("refA", ref_len=828, assembled=828, ctg="c.ctg.2", flag="15"),
+        hit_row("refA", ref_len=828, assembled=126, ctg="c.ctg.3", flag="15"),
     ])
-    (hit,) = ariba_run.parse_report(f)
-    assert hit["coverage"] == 100 and hit["identity"] == 100.0 and hit["ctg"] == "c.ctg.3"
+    hits = ariba_run.parse_report(f)
+    assert [(h["ctg"], round(h["coverage"])) for h in hits] == [("c.ctg.1", 14), ("c.ctg.2", 100), ("c.ctg.3", 15)]
 
 
-def test_resfinder_rows_full_partial_intrinsic():
-    hits = [{"ref_id": "r1", "cluster": "c1", "flag": "", "ref_len": 800, "identity": 99.5, "coverage": 100.0,
-             "ctg": "ctg1", "ctg_cov": "30"},
-            {"ref_id": "r2", "cluster": "c2", "flag": "", "ref_len": 800, "identity": 100.0, "coverage": 60.0,
-             "ctg": "ctg2", "ctg_cov": "30"},
-            {"ref_id": "r3", "cluster": "c3", "flag": "", "ref_len": 300, "identity": 100.0, "coverage": 50.0,
-             "ctg": "ctg3", "ctg_cov": "30"},
-            {"ref_id": "r4", "cluster": "c4", "flag": "", "ref_len": 800, "identity": 100.0, "coverage": 100.0,
-             "ctg": "ctg4", "ctg_cov": "30"}]
+def test_resfinder_rows_intrinsic_then_flag():
+    hits = [hit("r1", flag=27), hit("r2", flag=539, mutations=["P162A"]), hit("r3", flag=15, coverage=100.0),
+            hit("r4", flag=528, coverage=40.0), hit("r5", flag=27)]
     ann = {"r1": {"gene": "aac(6')-Ib", "accession": "M21682", "phenotypes": "amikacin"},
-           "r2": {"gene": "blaVIM-2"}, "r3": {"gene": "crpP"}, "r4": {"gene": "blaOXA-50"}}
-    full, partial = ariba_run.resfinder_rows(hits, ann, {"blaOXA-50"})
-    assert [r[0] for r in full] == ["aac(6')-Ib", "crpP"]      # crpP cuenta siempre como completo
-    assert [r[0] for r in partial] == ["blaVIM-2"]
-    assert len(full[0]) == len(ariba_run.RESFINDER_HEADER)
-    assert full[0][1] == "99.50" and full[0][9] == "c1" and full[0][13] == "amikacin"
+           "r2": {"gene": "blaGES-5"}, "r3": {"gene": "blaOXA-2"}, "r4": {"gene": "floR"}, "r5": {"gene": "blaOXA-50"}}
+    complete, not_complete = ariba_run.resfinder_rows(hits, ann, {"blaOXA-50"}, {27, 539})
+    assert [r[0] for r in complete] == ["aac(6')-Ib", "blaGES-5"]
+    assert [r[0] for r in not_complete] == ["blaOXA-2", "floR"]       # 100 % cubierto pero flag no válido
+    assert len(complete[0]) == len(ariba_run.RESFINDER_HEADER)
+    row = dict(zip(ariba_run.RESFINDER_HEADER, complete[1]))
+    assert row["flag"] == 539 and row["mutations"] == "P162A"
+    assert complete[0][1] == "100.00" and complete[0][13] == "amikacin"
+
+
+def test_flag_bits_of_default_valid_flags():
+    # every provisional flag has assembled (1), one contig (2) and complete_gene (8)
+    assert all(f & 1 and f & 2 and f & 8 for f in ariba_run.DEFAULT_VALID_FLAGS)
 
 
 def test_card_rows_filters_by_gene_or_aro():
-    hit = {"ref_id": "x", "cluster": "c", "flag": "27", "ref_len": 10, "identity": 100.0, "coverage": 100.0,
-           "ctg": "k", "ctg_cov": "9"}
     ann = {"x": {"gene": "VIM-2", "aro": "ARO:3002271"}, "y": {"gene": "OXA-50", "aro": "ARO:3001396"}}
-    hits = [hit, dict(hit, ref_id="y")]
+    hits = [hit("x"), hit("y")]
     assert [r[0] for r in ariba_run.card_rows(hits, ann, {"ARO:3001396"})[0]] == ["VIM-2"]
     assert [r[0] for r in ariba_run.card_rows(hits, ann, {"OXA-50"})[0]] == ["VIM-2"]
+    row = dict(zip(ariba_run.CARD_HEADER, ariba_run.card_rows([hit("x", mutations=["A1B", "C2D"])], ann, set())[0][0]))
+    assert row["mutations"] == "A1B C2D" and row["flag"] == 27
+
+
+def test_read_intrinsic_inline_comments(tmp_path):
+    f = tmp_path / "intr.txt"
+    f.write_text("# cabecera\nMexA   # por nombre\n\nARO:3000377\n  # solo comentario\n")
+    assert ariba_run.read_intrinsic(str(f)) == {"MexA", "ARO:3000377"}
 
 
 # ------------------------------- ariba_run completo -------------------------------
@@ -189,7 +206,8 @@ def ariba_project(tmp_path):
     for name, ann in (("resfinder", "ref_id\tgene\taccession\tsource_name\tphenotypes\tclass\n"
                                     "r_vim\tblaVIM-2\tAF191564\tblaVIM-2_1_AF191564\tmeropenem\tBeta-lactam\n"
                                     "r_aac\taac(6')-Ib\tM21682\taac(6')-Ib_1_M21682\tamikacin, tobramycin\tAminoglycoside\n"
-                                    "r_oxa\tblaOXA-50\tAY306130\tblaOXA-50_1_AY306130\t\tBeta-lactam\n"),
+                                    "r_oxa\tblaOXA-50\tAY306130\tblaOXA-50_1_AY306130\t\tBeta-lactam\n"
+                                    "r_aac2\taac(3)-Ia\tX15852\taac(3)-Ia_1_X15852\tgentamicin\tAminoglycoside\n"),
                       ("card", "ref_id\tgene\taro\tgene_family\tdrug_class\tmechanism\tmodel_type\tsource_name\n"
                                "c_vim\tVIM-2\tARO:3002271\tVIM beta-lactamase\tcarbapenem | penam\tantibiotic inactivation\tphm\tx\n")):
         (db / "ariba" / name / "ariba_db").mkdir(parents=True)
@@ -209,7 +227,7 @@ def ariba_project(tmp_path):
     rcsv.mkdir(parents=True)
     (rcsv / "S01.fullcoverage.csv").write_text("name;identity\nblaVIM-2;100\naac(3)-Ia;99,8\n")
     cfg = {"PROJECTS_PATH": str(tmp_path / "proj"), "DATABASE_PATH": str(db), "ARIBA_CMD": ["ariba"],
-           "ARIBA_OPTIONS": [],
+           "ARIBA_OPTIONS": [], "VALID_FLAGS": [27, 539],
            "ARIBA_DATABASES": {"resfinder": {"path": "ariba/resfinder", "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"},
                                "card": {"path": "ariba/card", "options": ["--nucmer_min_id", "90"]},
                                "off": {"path": "ariba/none", "enabled": False}}}
@@ -219,7 +237,8 @@ def ariba_project(tmp_path):
 def fake_ariba(calls):
     reports = {
         ("resfinder", "S01"): [hit_row("r_vim", ident="100.0"), hit_row("r_aac", cluster="cl2", ident="99.8"),
-                               hit_row("r_oxa", cluster="cl3")],
+                               hit_row("r_oxa", cluster="cl3"),
+                               hit_row("r_aac2", cluster="cl4", assembled=300, flag="528")],
         ("resfinder", "S02"): [hit_row("r_vim", assembled=400)],
         ("card", "S01"): [hit_row("c_vim", ident="100.0")],
         ("card", "S02"): [],
@@ -253,6 +272,9 @@ def test_ariba_run_end_to_end(ariba_project, monkeypatch):
     assert rows[0] == ariba_run.RESFINDER_HEADER
     assert [r[0] for r in rows[1:]] == ["blaVIM-2", "aac(6')-Ib"]          # blaOXA-50 intrínseco filtrado
     assert rows[2][1] == "99,80"                                           # coma decimal, como resfinder_run
+    with open(out / "resfinder" / "not_complete" / "S01.not_complete.csv") as f:
+        assert [r[0] for r in list(csv.reader(f, delimiter=";"))[1:]] == ["aac(3)-Ia"]   # flag 528: incompleto
+    assert not (out / "resfinder" / "csv_samples" / "S01.partialcoverage.csv").exists()
 
     res = pd.read_excel(out / "resfinder" / "P_ariba_resfinder_summary.xlsx", index_col=0, dtype=str)
     assert res.loc["S01", "beta"] == "blaVIM-2 (100.00%)"
@@ -285,7 +307,8 @@ def test_intrinsic_matches_across_databases(tmp_path):
     f = tmp_path / "intr.txt"
     f.write_text("blaOXA-50\nfosA\ncatB7\naph(3')-IIb\nARO:3000001\n")
     intr = ariba_run.read_intrinsic(str(f))
-    hit = {"ref_id": "r", "identity": 100.0, "coverage": 100.0, "ref_len": 9, "ctg_cov": "", "cluster": "", "flag": "", "ctg": ""}
+    hit = {"ref_id": "r", "identity": 100.0, "coverage": 100.0, "ref_len": 9, "ctg_cov": "", "cluster": "", "flag": 27,
+           "ctg": "", "mutations": []}
     names = ["OXA-50", "FosA", "Pseudomonas aeruginosa catB7", "APH(3')-IIb", "VIM-2", "x"]
     hits = [dict(hit, ref_id=n) for n in names]
     ann = {n: {"gene": n} for n in names}

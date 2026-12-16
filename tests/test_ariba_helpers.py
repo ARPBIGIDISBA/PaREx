@@ -27,7 +27,7 @@ def test_card_summary_joins_multivalued_fields(tmp_path):
     assert df.loc["S01", "CARD_genes"] == "OXA-50 (99.6%), MexA (100.0%)"
     assert df.loc["S01", "CARD_drug_class"] == "cephalosporin, fluoroquinolone, penam"
     assert df.loc["S01", "CARD_gene_family"] == "MFP, OXA beta-lactamase, RND pump"
-    assert df.loc["S02"].tolist() == ["", "", "", ""]
+    assert df.loc["S02"].tolist() == ["", "", "", "", ""]                # genes, familia, clase, mecanismo, mutaciones
 
 
 def test_card_summary_without_files_is_none(tmp_path):

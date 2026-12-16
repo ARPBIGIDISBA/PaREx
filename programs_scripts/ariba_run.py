@@ -5,13 +5,15 @@ More details: https://creativecommons.org/licenses/by-nc-sa/4.0/"
 Runs ARIBA on the trimmed reads (FASTQ_Trimmomatic) against each database enabled in ariba.json.
 It runs in parallel to resfinder_run (it does not replace it yet):
 
-    ANALYSIS_<p>/ariba_results/<db>/<sample>/report.tsv          raw ARIBA output
-    ANALYSIS_<p>/ariba_results/<db>/csv_samples/<sample>.*.csv   filtered results
-    ANALYSIS_<p>/ariba_results/<db>/<p>_ariba_<db>_summary.xlsx
-    ANALYSIS_<p>/ariba_results/<p>_ariba_vs_resfinder.xlsx       concordance with resfinder_run (ariba_compare)
+    ANALYSIS_<p>/ariba_results/<db>/<sample>/report.tsv                       raw ARIBA output
+    ANALYSIS_<p>/ariba_results/<db>/csv_samples/<sample>.fullcoverage.csv     complete genes (flag in VALID_FLAGS)
+    ANALYSIS_<p>/ariba_results/<db>/not_complete/<sample>.not_complete.csv    the rest of the genes found
+    ANALYSIS_<p>/ariba_results/<db>/<p>_ariba_<db>_summary.xlsx              summary of the complete genes
+    ANALYSIS_<p>/ariba_results/<p>_ariba_vs_resfinder.xlsx                    concordance with resfinder_run (ariba_compare)
 
-The resfinder database writes the same csv columns as resfinder_run, so process_resfinder_samples
-can summarise it. Databases are built with ariba_prepare_db.py.
+Filtering order (Carla, 2026-12-16): drop intrinsic genes, then split complete / not complete by the ARIBA flag.
+The resfinder database writes the same csv columns as resfinder_run (plus flag and mutations), so
+process_resfinder_samples can summarise it. Databases are built with ariba_prepare_db.py.
 """
 import os
 import csv
@@ -30,9 +32,24 @@ script_directory = os.path.dirname(script_path)
 config = init_configs(script_directory, "ariba.json", required_keys=["ARIBA_CMD", "ARIBA_DATABASES"])
 
 RESFINDER_HEADER = ["name", "identity", "coverage", "ref_start_pos", "ref_end_pos", "ref_seq_lenght", "coverage",
-                    "ref_id", "query_id", "query_start_pos", "query_end_pos", "ref_acc", "grade", "phenotypes"]
+                    "ref_id", "query_id", "query_start_pos", "query_end_pos", "ref_acc", "grade", "phenotypes",
+                    "flag", "mutations"]
 CARD_HEADER = ["name", "aro", "gene_family", "drug_class", "mechanism", "identity", "coverage", "ref_seq_length",
-               "ctg_cov", "ref_id", "cluster", "flag"]
+               "ctg_cov", "ref_id", "cluster", "flag", "mutations"]
+
+# ARIBA flag (report.tsv column 'flag', ariba/flag.py) is a sum of bits:
+#     1 assembled                       16 unique_contig                      256 hit_both_strands
+#     2 assembled_into_one_contig       32 scaffold_graph_bad                 512 has_variant
+#     4 region_assembled_twice          64 assembly_fail                     1024 ref_seq_choose_fail
+#     8 complete_gene                  128 variants_suggest_collapsed_repeat
+# Provisional list given by Carla from memory (2026-12-16), configurable as VALID_FLAGS in ariba.json:
+#    27 = 1+2+8+16              assembled in one unique contig, complete gene
+#   155 = 27+128                same, variants suggest a collapsed repeat
+#   539 = 27+512                same as 27, with variants
+#   667 = 27+128+512            same as 155, with variants
+#   655 = 1+2+4+8+128+512       complete gene in one contig but region assembled twice (not unique_contig)
+# 1559 (1+2+4+16+512+1024) was also mentioned but lacks complete_gene (8): left out until Carla confirms.
+DEFAULT_VALID_FLAGS = [27, 155, 539, 655, 667]
 
 
 def read_annotations(db_path):
@@ -54,12 +71,13 @@ def read_annotations(db_path):
 
 
 def read_intrinsic(path):
-    """One gene name (or ARO accession) per line, '#' for comments. Missing file -> nothing filtered."""
+    """One gene name (or ARO accession) per line; '#' starts a comment, also after the entry.
+    Missing file -> nothing filtered."""
     if not path or not os.path.exists(path):
         logger.warning("Intrinsic genes file not found: %s. No intrinsic genes will be filtered", path)
         return set()
     with open(path) as f:
-        return {line.strip() for line in f if line.strip() and not line.startswith("#")}
+        return {line.split("#", 1)[0].strip() for line in f if line.split("#", 1)[0].strip()}
 
 
 def normalize_gene(name):
@@ -72,8 +90,9 @@ def normalize_gene(name):
 
 
 def parse_report(report_file):
-    """ARIBA report.tsv has one row per variant and per contig of each reference found. Collapse to one
-    hit per reference, keeping the contig with most assembled bases (then highest identity)."""
+    """ARIBA report.tsv has one row per variant of each reference and contig. Every (reference, contig)
+    is kept as one hit, with the amino acid changes of all its rows (ref_ctg_change where var_seq_type
+    is 'p') in 'mutations'. References that were not assembled (pc_ident '.') are skipped."""
     hits = {}
     with open(report_file, newline="") as f:
         lines = [l[1:] if l.startswith("#") else l for l in f]
@@ -81,32 +100,36 @@ def parse_report(report_file):
         ref = row.get("ref_name")
         if not ref or row.get("pc_ident", ".") == ".":
             continue
-        ref_len = int(row["ref_len"])
-        assembled = int(row["ref_base_assembled"]) if row["ref_base_assembled"] != "." else 0
-        if ref in hits and (hits[ref]["assembled"], hits[ref]["identity"]) >= (assembled, float(row["pc_ident"])):
-            continue
-        hits[ref] = {
-            "assembled": assembled,
-            "ref_id": ref,
-            "cluster": row.get("cluster", ""),
-            "flag": row.get("flag", ""),
-            "ref_len": ref_len,
-            "identity": float(row["pc_ident"]),
-            "coverage": assembled / ref_len * 100 if ref_len else 0.0,
-            "ctg": row.get("ctg", ""),
-            "ctg_cov": row.get("ctg_cov", ""),
-        }
+        key = (ref, row.get("ctg", ""))
+        if key not in hits:
+            ref_len = int(row["ref_len"])
+            assembled = int(row["ref_base_assembled"]) if row["ref_base_assembled"] != "." else 0
+            flag = row.get("flag", ".")
+            hits[key] = {
+                "ref_id": ref,
+                "cluster": row.get("cluster", ""),
+                "flag": int(flag) if flag.isdigit() else 0,
+                "ref_len": ref_len,
+                "identity": float(row["pc_ident"]),
+                "coverage": assembled / ref_len * 100 if ref_len else 0.0,
+                "ctg": row.get("ctg", ""),
+                "ctg_cov": row.get("ctg_cov", ""),
+                "mutations": [],
+            }
+        change = row.get("ref_ctg_change", ".")
+        if row.get("var_seq_type") == "p" and change not in (".", "") and change not in hits[key]["mutations"]:
+            hits[key]["mutations"].append(change)
     return list(hits.values())
 
 
-def is_full(hit, gene):
-    # Same rule as resfinder_run.filter_output: whole reference covered (crpP always counts as full)
-    return hit["coverage"] >= 100 or gene == "crpP"
+def is_complete(hit, valid_flags):
+    return hit["flag"] in valid_flags
 
 
-def resfinder_rows(hits, annotations, intrinsic):
+def resfinder_rows(hits, annotations, intrinsic, valid_flags=DEFAULT_VALID_FLAGS):
+    """(complete, not_complete) csv rows: intrinsic genes are dropped first, then split by flag."""
     intrinsic = {normalize_gene(g) for g in intrinsic}
-    full, partial = [], []
+    complete, not_complete = [], []
     for hit in hits:
         ann = annotations.get(hit["ref_id"], {})
         gene = ann.get("gene") or hit["ref_id"]
@@ -115,14 +138,16 @@ def resfinder_rows(hits, annotations, intrinsic):
         # query_start/end hold the ARIBA cluster and contig: process_resfinder_samples merges hits
         # with equal positions and identity, i.e. alleles of the same locus
         row = [gene, f"{hit['identity']:.2f}", f"{hit['coverage']:.2f}", "", "", hit["ref_len"], f"{hit['coverage']:.2f}",
-               hit["ref_id"], hit["ctg"], hit["cluster"], hit["ctg"], ann.get("accession", ""), "", ann.get("phenotypes", "")]
-        (full if is_full(hit, gene) else partial).append(row)
-    return full, partial
+               hit["ref_id"], hit["ctg"], hit["cluster"], hit["ctg"], ann.get("accession", ""), "", ann.get("phenotypes", ""),
+               hit["flag"], " ".join(hit["mutations"])]
+        (complete if is_complete(hit, valid_flags) else not_complete).append(row)
+    return complete, not_complete
 
 
-def card_rows(hits, annotations, intrinsic):
+def card_rows(hits, annotations, intrinsic, valid_flags=DEFAULT_VALID_FLAGS):
+    """(complete, not_complete) csv rows: intrinsic genes (name or ARO) are dropped first, then split by flag."""
     intrinsic = {normalize_gene(g) for g in intrinsic}
-    full, partial = [], []
+    complete, not_complete = [], []
     for hit in hits:
         ann = annotations.get(hit["ref_id"], {})
         gene = ann.get("gene") or hit["ref_id"]
@@ -130,9 +155,9 @@ def card_rows(hits, annotations, intrinsic):
             continue
         row = [gene, ann.get("aro", ""), ann.get("gene_family", ""), ann.get("drug_class", ""), ann.get("mechanism", ""),
                f"{hit['identity']:.2f}", f"{hit['coverage']:.2f}", hit["ref_len"], hit["ctg_cov"], hit["ref_id"],
-               hit["cluster"], hit["flag"]]
-        (full if is_full(hit, gene) else partial).append(row)
-    return full, partial
+               hit["cluster"], hit["flag"], " ".join(hit["mutations"])]
+        (complete if is_complete(hit, valid_flags) else not_complete).append(row)
+    return complete, not_complete
 
 
 def write_csv(path, header, rows, decimal_comma):
@@ -160,6 +185,7 @@ def card_summary(csv_dir):
             "CARD_gene_family": joined("gene_family"),
             "CARD_drug_class": joined("drug_class"),
             "CARD_mechanism": joined("mechanism"),
+            "CARD_mutations": ", ".join(f"{g}: {m}" for g, m in zip(df["name"], df.get("mutations", [])) if m),
         })
     return pd.DataFrame(rows).set_index("STRAIN ID") if rows else None
 
@@ -224,6 +250,11 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
     ARIBA_CMD = config["ARIBA_CMD"]
     ARIBA_OPTIONS = config.get("ARIBA_OPTIONS", [])
     threads = [] if "--threads" in ARIBA_OPTIONS else ["--threads", str(threads_per_job(extra_config))]
+    if "VALID_FLAGS" in config:
+        valid_flags = {int(f) for f in config["VALID_FLAGS"]}
+    else:
+        valid_flags = set(DEFAULT_VALID_FLAGS)
+        logger.warning("No VALID_FLAGS in ariba.json: using the provisional flags %s", sorted(valid_flags))
 
     for db_name, db in select_databases(config, extra_config.get("ariba_databases")):
         DB_PATH = os.path.join(config["DATABASE_PATH"], db["path"])
@@ -234,7 +265,9 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
         intrinsic = read_intrinsic(os.path.join(config["DATABASE_PATH"], db["intrinsic"]) if db.get("intrinsic") else None)
         DB_OUTPUT = os.path.join(OUTPUT_PATH, db_name)
         CSV_PATH = os.path.join(DB_OUTPUT, "csv_samples")
+        NOT_COMPLETE_PATH = os.path.join(DB_OUTPUT, "not_complete")
         os.makedirs(CSV_PATH, exist_ok=True)
+        os.makedirs(NOT_COMPLETE_PATH, exist_ok=True)
         version_file = os.path.join(DB_PATH, "VERSION.txt")
         if os.path.exists(version_file):
             shutil.copy(version_file, os.path.join(DB_OUTPUT, "DATABASE_VERSION.txt"))
@@ -261,13 +294,17 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
                     return
             hits = parse_report(report)
             if db_name == "card":
-                full, partial = card_rows(hits, annotations, intrinsic)
+                complete, not_complete = card_rows(hits, annotations, intrinsic, valid_flags)
                 header, decimal_comma = CARD_HEADER, False
             else:
-                full, partial = resfinder_rows(hits, annotations, intrinsic)
+                complete, not_complete = resfinder_rows(hits, annotations, intrinsic, valid_flags)
                 header, decimal_comma = RESFINDER_HEADER, True
-            write_csv(os.path.join(CSV_PATH, f"{sample_name}.fullcoverage.csv"), header, full, decimal_comma)
-            write_csv(os.path.join(CSV_PATH, f"{sample_name}.partialcoverage.csv"), header, partial, decimal_comma)
+            write_csv(os.path.join(CSV_PATH, f"{sample_name}.fullcoverage.csv"), header, complete, decimal_comma)
+            write_csv(os.path.join(NOT_COMPLETE_PATH, f"{sample_name}.not_complete.csv"), header, not_complete,
+                      decimal_comma)
+            old_partial = os.path.join(CSV_PATH, f"{sample_name}.partialcoverage.csv")   # layout before the flag filter
+            if os.path.exists(old_partial):
+                os.remove(old_partial)
             if not extra_config.get("keep_output", True):
                 # keep only report.tsv, the rest (assemblies, bam) is large
                 for entry in os.listdir(out_dir):
