@@ -128,8 +128,10 @@ def test_add_piuAD_snippy_without_PA4514_is_noop(tmp_path):
     assert list(add_piuAD_results(str(f), combined, snippy_run=True).columns) == ["A"]
 
 
-def test_process_resfinder_gentamicin_only_is_aminoglycoside(tmp_path, monkeypatch):
-    # regresión: buscaba 'gentamycin' y aac(3)-Ia/Ib/Id... acababan en 'other'
+def test_process_resfinder_gentamicin_only_goes_to_other(tmp_path, monkeypatch):
+    # solo tobramicina/amikacina cuentan como aminoglucósido: la gentamicina no es activa frente a P. aeruginosa
+    # (Carla, 2026-12-10)
     write_sample(tmp_path, "S03", [region("aac(3)-Ia", phenotypes=("gentamicin",))], monkeypatch, tmp_path / "db")
     df = process_resfinder_samples(str(tmp_path))
-    assert df.loc["S03", "aminoglycoside"] == "aac(3)-Ia (100.00%)"
+    assert df.loc["S03", "aminoglycoside"] == ""
+    assert "aac(3)-Ia" in df.loc["S03", "other"]
