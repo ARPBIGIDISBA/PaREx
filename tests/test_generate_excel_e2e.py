@@ -44,7 +44,8 @@ def test_generate_excel_summary(tmp_path, monkeypatch):
     assert df.index.name == "Isolate ID"
     assert sorted(df.index) == ["S01", "S02"]
     cols = list(df.columns)
-    assert cols[:3] == ["ST", "MLST allelic profile", "Acquired beta-lactamases"]
+    assert cols[:4] == ["Error en:", "ST", "MLST allelic profile", "Acquired beta-lactamases"]
+    assert df["Error en:"].isna().all()                    # sin fallos registrados
     for c in ["oprD", "oprD_reference-strain", "aminoacid substitutions (vs PDC-1)",
               "PDC variant (RefSeq protein ID)", "PA2020_mexZ", "piuA/D", "piuA/D_REFERENCE"]:
         assert c in cols
