@@ -10,6 +10,7 @@ import argparse
 import logging
 from modules.general_functions import read_args, execute_command, run_parallel, threads_per_job
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ def trimmomatic_run(project_name, config=config, extra_config={"force": False, "
 
     # -threads va justo después de PE; si el config ya lo trae, manda el config
     THREADS = [] if "-threads" in TRIMMOMATIC_OPTIONS else ["-threads", str(threads_per_job(extra_config))]
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "trimmomatic")
 
     def process(sample_name):
         # Limpiar por si hay espacios en blanco
@@ -69,6 +71,7 @@ def trimmomatic_run(project_name, config=config, extra_config={"force": False, "
             if not os.path.exists(input_r1_path) or not os.path.exists(input_r2_path):
                 logger.error(f"The fastq.gz or fastq file for {sample_name} don't exist")
                 logger.error(f"One of this files does not exist:\n {input_r1_path}\n {input_r2_path} \n ")
+                errors.add(sample_name, "FASTQ not found")
                 return
         
         if zipped:
@@ -136,9 +139,16 @@ def trimmomatic_run(project_name, config=config, extra_config={"force": False, "
                 #             os.remove(old_file_path)      
 
             else:
-                logger.error("There is an error in Trimmomatic execution, check the log files")
+                logger.error("Trimmomatic failed on sample %s, check the log files", sample_name)
+                errors.add(sample_name, "Trimmomatic failed")
+                # Con --force no debe quedar el recorte de una ejecución anterior: lo usarían SPAdes y snippy
+                for old in final_files:
+                    if os.path.exists(old):
+                        os.remove(old)
+                        logger.warning("Removed previous trimmed file of %s: %s", sample_name, old)
 
-    run_parallel(process, samples, extra_config.get("jobs", 1))
+    run_parallel(errors.wrap(process), samples, extra_config.get("jobs", 1))
+    errors.save()
 
 
 if __name__ == "__main__":

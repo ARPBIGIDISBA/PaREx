@@ -11,6 +11,7 @@ import logging
 from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import threads_per_job, memory_per_job_gb, with_option
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 
 logger = logging.getLogger(__name__)
 script_path = os.path.abspath(__file__)
@@ -57,6 +58,7 @@ def SPAdes_run(project_name, config=config, extra_config={"force": False, "keep_
 
     OUTPUT_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "denovo_assemblies_SPAdes")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "SPAdes")
 
     # Hilos y memoria por muestra según -j (lo que traiga SPADES_OPTIONS tiene prioridad)
     SPADES_OPTIONS = with_option(SPADES_OPTIONS, "-t", threads_per_job(extra_config), "--threads")
@@ -86,17 +88,20 @@ def SPAdes_run(project_name, config=config, extra_config={"force": False, "keep_
             input_r2_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R2_001.fastq.gz")
             logger.debug("Files used: %s %s", input_r1_path, input_r2_path)
             if os.path.exists(input_r1_path) and os.path.exists(input_r2_path):
-                execute = True      
+                execute = True
+                logger.warning("Trimmed FASTQ not found for %s; assembling the raw FASTQ %s", sample_name, input_r1_path)
             else:
                 input_r1_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R1_001.fastq")
                 input_r2_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R2_001.fastq")
                 logger.debug("Files used: %s %s", input_r1_path, input_r2_path)
                 if os.path.exists(input_r1_path) and os.path.exists(input_r2_path):
                     execute = True
+                    logger.warning("Trimmed FASTQ not found for %s; assembling the raw FASTQ %s", sample_name, input_r1_path)
                 else:
-                    logger.warning("Files used: %s %s", input_r1_path, input_r2_path)
+                    logger.error("No FASTQ found for %s (trimmed or raw); skipping SPAdes", sample_name)
+                    errors.add(sample_name, "FASTQ not found")
                     execute = False
-                    
+
         if execute:
             # Un directorio de trabajo por muestra: con -j > 1 varias muestras ensamblan a la vez
             WORK_PATH = os.path.join(OUTPUT_PATH, f"{sample_name}_SPAdes")
@@ -120,11 +125,17 @@ def SPAdes_run(project_name, config=config, extra_config={"force": False, "keep_
                     if os.path.exists(spades_log):
                         shutil.copy(spades_log, os.path.join(OUTPUT_PATH, f"{sample_name}.spades.log"))
                 else:
-                    logger.error("SPAdes assembly failed")
+                    logger.error("SPAdes assembly failed on sample %s", sample_name)
+                    errors.add(sample_name, "SPAdes failed")
+                    # Con --force no debe quedar el ensamblado de una ejecución anterior: lo usarían los demás pasos
+                    if os.path.exists(new_file_path):
+                        os.remove(new_file_path)
+                        logger.warning("Removed previous assembly of %s: %s", sample_name, new_file_path)
             else:
                 logger.warning(f"File {new_file_path} already exists, skipping")
 
-    run_parallel(process, samples, extra_config.get("jobs", 1))
+    run_parallel(errors.wrap(process), samples, extra_config.get("jobs", 1))
+    errors.save()
 
     # Clear output files
     if not extra_config["keep_output"]:

@@ -9,6 +9,7 @@ import os
 import argparse
 import logging
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import read_errors
 import glob
 import pandas as pd
 import datetime
@@ -329,6 +330,38 @@ def add_piuAD_results(PIUAD_PATH, combined_df, snippy_run=False):
     return combined_df
 
 
+ERROR_COLUMN = "Error en:"
+
+
+def with_project_samples(df, project_path, project_name):
+    """Index = samples of SAMPLES_LIST (in its order) + any other sample with results.
+
+    A sample that failed in every step has no row in any result file; without this it would vanish from the
+    summary with no warning.
+    """
+    samples_file = os.path.join(project_path, f"SAMPLES_LIST_{project_name}")
+    samples = []
+    if os.path.exists(samples_file):
+        with open(samples_file) as f:
+            samples = [line.strip() for line in f if line.strip()]
+    missing = [s for s in samples if s not in df.index]
+    if missing:
+        logger.warning("Samples without results in any step: %s", ", ".join(missing))
+    index = samples + [s for s in df.index if s not in samples]
+    name = df.index.name or "STRAIN ID"
+    df = df.reindex(index)
+    df.index.name = name
+    return df
+
+
+def add_error_column(df, analysis_path):
+    """First column "Error en:" with the steps that failed for each sample (see modules/sample_errors.py)."""
+    errors = read_errors(analysis_path)
+    df = df.copy()
+    df.insert(0, ERROR_COLUMN, [", ".join(errors.get(str(s), [])) for s in df.index])
+    return df
+
+
 def generate_excel_run(project_name, config=config, extra_config=None):
     PROJECTS_PATH = config["PROJECTS_PATH"]
     OUTPUT_PATH = os.path.join(PROJECTS_PATH, project_name, f"ANALYSIS_{project_name}", "")
@@ -362,7 +395,8 @@ def generate_excel_run(project_name, config=config, extra_config=None):
         if value is not None:
             concat.append(value)
     
-    combined_df = pd.concat(concat, axis=1)
+    combined_df = pd.concat(concat, axis=1) if concat else pd.DataFrame(index=pd.Index([], name="STRAIN ID"))
+    combined_df = with_project_samples(combined_df, os.path.join(PROJECTS_PATH, project_name), project_name)
     output_file = os.path.join(OUTPUT_PATH, f"{project_name}_summary.xlsx")
     
     GENE_ABSENCE_PATH = os.path.join(OUTPUT_PATH, "gene_absence_results", f"{project_name}_gene_absence_results.csv")
@@ -385,7 +419,7 @@ def generate_excel_run(project_name, config=config, extra_config=None):
 
         with pd.ExcelWriter(output_file, engine='openpyxl') as writer:
             for sheet in dfs:
-                df = rename_columns(dfs[sheet])
+                df = add_error_column(rename_columns(dfs[sheet]), OUTPUT_PATH)
                 df.to_excel(writer, sheet_name=sheet, index=True)
 
     else:
@@ -393,6 +427,7 @@ def generate_excel_run(project_name, config=config, extra_config=None):
         combined_df = rename_columns(combined_df)
         combined_df = add_gene_absence_results(GENE_ABSENCE_PATH, combined_df, snippy_run=False)
         combined_df = add_piuAD_results(PIUAD_PATH, combined_df, snippy_run=False)
+        combined_df = add_error_column(combined_df, OUTPUT_PATH)
         combined_df.to_excel(output_file, sheet_name="Summary", index=True)
 
     logger.info(f"Results written to {output_file}")
@@ -415,8 +450,8 @@ def generate_pdf_from_excel(project_name, config=config, extra_config=None):
     from reportlab.lib import colors
 
     PROJECTS_PATH = config["PROJECTS_PATH"]
-    LOGO_ARPBIG = "./programs_scripts/assets/logoarpbig.png"
-    LOGO_PAREX = "./programs_scripts/assets/logoparex.png"
+    LOGO_ARPBIG = os.path.join(script_directory, "assets", "logoarpbig.png")
+    LOGO_PAREX = os.path.join(script_directory, "assets", "logoparex.png")
     OUTPUT_PATH = os.path.join(PROJECTS_PATH, project_name, f"ANALYSIS_{project_name}", "")
     excel_file = os.path.join(OUTPUT_PATH, f"{project_name}_summary.xlsx")
     PDF_OUTPUT_PATH = os.path.join(OUTPUT_PATH, "PDF_results", "")
@@ -543,7 +578,7 @@ def generate_pdf_from_excel(project_name, config=config, extra_config=None):
             # Section adquired resistome
             [Paragraph("<b>Horizontally acquired resistome</b>", normal_style), ""],
             [Paragraph("<b>Beta-lactamases</b>"), Paragraph(row.get("Acquired beta-lactamases", ""))],
-            [Paragraph("<b>Aminoglycosides resistance genes</b>"), Paragraph(row.get("Acquired aminoglycoside modifying enzymes", ""))],
+            [Paragraph("<b>Aminoglycosides resistance genes</b>"), Paragraph(row.get("Acquired aminoglycoside modifying genes", ""))],
             [Paragraph("<b>Quinolones resistance genes</b>"), Paragraph(row.get("Acquired quinolones resistance genes", ""))],
             [Paragraph("<b>Other resistance genes</b>"), Paragraph(row.get("Other acquired resistance genes", ""))],
 

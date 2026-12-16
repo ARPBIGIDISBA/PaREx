@@ -10,6 +10,7 @@ import logging
 import csv
 from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 from modules.blast_functions import get_differences, analize_sample
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
     os.makedirs(PROJECT_PATH, exist_ok=True)
     SPADES_FILES_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "denovo_assemblies_SPAdes")
     OUTPUT_PATH =  os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "oprD_results")
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "oprD")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
 
@@ -81,6 +83,7 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
             execute = False
             logger.error("You have to run first the SPades process or use a difect file --file path_to_file")
             logger.error("This file does not exist: %s", SPADES_FILE)
+            errors.add(sample_name, "assembly not found")
         
         if execute:
             max_bitscore = {
@@ -210,7 +213,13 @@ def oprD_run(project_name, config=config, only_output = False, direct_file = Non
                 results_data.append([sample_name, ",".join(differences), max_bitscore["name"],  max_bitscore["value"], max_bitscore["gaps"], max_bitscore["identity"]])    
         return results_data
 
-    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+    sample_of = (lambda f: os.path.basename(f.strip())[:-len(".fasta")]) if direct_file else (lambda x: x.strip())
+
+    results = run_parallel(errors.wrap(process_sample, sample_of), samples, extra_config.get("jobs", 1))
+
+    errors.save()
+
+    for rows in results:
         if rows:
             results_data.extend(rows)
                 

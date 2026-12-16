@@ -10,6 +10,7 @@ import logging
 import csv
 from modules.general_functions import read_args, run_parallel
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 from modules.general_functions import get_spades_file
 from modules.blast_functions import analize_sample, run_blast 
 
@@ -73,6 +74,7 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
     os.makedirs(PROJECT_PATH, exist_ok=True)
     SPADES_FILES_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "denovo_assemblies_SPAdes")
     OUTPUT_PATH =  os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "gene_absence_results")
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "gene_absence")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
 
@@ -93,6 +95,8 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
         logger.info("***********************************************")
 
         SPADES_FILE, sample_name, execute = get_spades_file(sample_name, direct_file=direct_file, SPADES_FILES_PATH=SPADES_FILES_PATH)
+        if not execute:
+            errors.add(sample_name, "assembly not found")
 
         row = [sample_name]
         if execute:
@@ -153,7 +157,13 @@ def gene_absence_run(project_name, config=config, only_output = False, direct_fi
             results_data.append(row)
         return results_data
 
-    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+    sample_of = (lambda f: os.path.basename(f.strip())[:-len(".fasta")]) if direct_file else (lambda x: x.strip())
+
+    results = run_parallel(errors.wrap(process_sample, sample_of), samples, extra_config.get("jobs", 1))
+
+    errors.save()
+
+    for rows in results:
         if rows:
             results_data.extend(rows)
                 

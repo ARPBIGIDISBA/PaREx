@@ -12,6 +12,7 @@ import json
 import csv
 from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 
 logger = logging.getLogger(__name__)
 script_path = os.path.abspath(__file__)
@@ -53,6 +54,7 @@ def mlst_run(project_name, config=config, direct_file = None, extra_config={"for
     SPADES_FILES_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "denovo_assemblies_SPAdes")
     
     OUTPUT_PATH =  os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "mlst_results")
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "mlst")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
     
     results_data = [
@@ -77,6 +79,7 @@ def mlst_run(project_name, config=config, direct_file = None, extra_config={"for
             execute = False
             logger.error("You have to run first the trimmomatic / SPades process or use a difect file --file path_to_file")
             logger.error("This file does not exist: %s", SPADES_FILE)
+            errors.add(sample_name, "assembly not found")
         
         if execute:
             os.makedirs(os.path.join(OUTPUT_PATH, "outputs"), exist_ok=True)
@@ -102,7 +105,13 @@ def mlst_run(project_name, config=config, direct_file = None, extra_config={"for
                         logger.info(output)
         return results_data
 
-    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+    sample_of = (lambda f: os.path.basename(f.strip())[:-len(".fasta")]) if direct_file else (lambda x: x.strip())
+
+    results = run_parallel(errors.wrap(process_sample, sample_of), samples, extra_config.get("jobs", 1))
+
+    errors.save()
+
+    for rows in results:
         if rows:
             results_data.extend(rows)
 

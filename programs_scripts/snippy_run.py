@@ -11,6 +11,7 @@ import logging
 from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import threads_per_job, memory_per_job_gb, with_option
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 import re
 import pandas as pd
 import traceback
@@ -346,6 +347,7 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
 
     OUTPUT_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "snippy_results")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "snippy")
 
     # Hilos por muestra según -j (lo que traiga SNIPPY_OPTIONS tiene prioridad)
     SNIPPY_OPTIONS = with_option(SNIPPY_OPTIONS, "--cpus", threads_per_job(extra_config))
@@ -381,19 +383,22 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
             input_r2_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R2_001.fastq.gz")
             logger.debug("Files used: %s %s", input_r1_path, input_r2_path)
             if os.path.exists(input_r1_path) and os.path.exists(input_r2_path):
-                execute = True      
+                execute = True
+                logger.warning("Trimmed FASTQ not found for %s; running snippy on the raw FASTQ %s", sample_name, input_r1_path)
             else:
                 input_r1_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R1_001.fastq")
                 input_r2_path = os.path.join(PROJECT_PATH, f"FASTQ_{project_name}", f"{sample_name}_R2_001.fastq")
                 logger.debug("Files used: %s %s", input_r1_path, input_r2_path)
                 if os.path.exists(input_r1_path) and os.path.exists(input_r2_path):
                     execute = True
+                    logger.warning("Trimmed FASTQ not found for %s; running snippy on the raw FASTQ %s", sample_name, input_r1_path)
                 else:
                     logger.warning("Files used: %s %s", input_r1_path, input_r2_path)
                     execute = False
 
         if not execute:
             logger.error("No FASTQ found for %s (trimmed or raw); skipping snippy", sample_name)
+            errors.add(sample_name, "FASTQ not found")
             return
 
         OUTPUT_RESULTS = os.path.join(OUTPUT_PATH, "output", sample_name)
@@ -406,8 +411,8 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
             if os.path.exists(VCF_FILE):
                 result = True
             else:
-                result = False
                 logger.warning(f"Output already generated using {sample_name}_snippy.csv")
+                return
         else:
             # Ejecutar Trimmomatic
             command = [SNIPPY_PATH, "--outdir", OUTPUT_RESULTS, "--ref", SNIPPY_REFERENCE, "--R1", input_r1_path, "--R2", input_r2_path] + SNIPPY_OPTIONS
@@ -416,8 +421,17 @@ def snippy_run(project_name, only_output=False,  config=config, extra_config={"f
         if result:
             logger.info("Snippy process for %s finished", sample_name)
             process_output(VCF_FILE, sample_name, OUTPUT_PATH)
+        else:
+            logger.error("Snippy failed on sample %s", sample_name)
+            errors.add(sample_name, "snippy failed")
+            # Con --force no debe quedar el resultado de una ejecución anterior: entraría en el Excel
+            if os.path.exists(PROCESSED_FILE):
+                os.remove(PROCESSED_FILE)
+                logger.warning("Removed previous snippy result of %s: %s", sample_name, PROCESSED_FILE)
 
-    run_parallel(process, samples, extra_config.get("jobs", 1))
+    sample_of = (lambda f: os.path.basename(f)[:-len(".fasta")]) if direct_file else (lambda s: s.strip())
+    run_parallel(errors.wrap(process, sample_of), samples, extra_config.get("jobs", 1))
+    errors.save()
 
     combined_excel_files(samples, OUTPUT_PATH, generate_full_hyperresistome=extra_config["add_full_hyperresistome"])
 

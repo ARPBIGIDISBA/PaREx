@@ -10,6 +10,7 @@ import logging
 import json
 from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 from generate_excel_run import process_resfinder_samples
 import pandas as pd
 
@@ -132,6 +133,7 @@ def resfinder_run(project_name, config=config, only_output=False, direct_file = 
     OUTPUT_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "resfinder_results" )
     OUTPUT_PATH_SCRIPT = os.path.join(OUTPUT_PATH, "output" )
     os.makedirs(OUTPUT_PATH, exist_ok=True)
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "resfinder")
 
     def process_sample(sample_name):
         # Limpiar por si hay espacios en blanco
@@ -152,6 +154,7 @@ def resfinder_run(project_name, config=config, only_output=False, direct_file = 
             execute = False
             logger.error("You have to run first the SPAdes process")
             logger.error("This file does not exist: %s", SPADES_FILE)
+            errors.add(sample_name, "assembly not found")
     
         if execute:
             # Own -o per sample: resfinder writes fixed-name files (pheno_table.txt, isolate.p, blast dirs)
@@ -185,9 +188,18 @@ def resfinder_run(project_name, config=config, only_output=False, direct_file = 
                         with open(os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.partialcoverage.csv"), "w") as file:
                             file.write(csv_partialcoverage)
             else:
-                logger.error("Resfinder failed assembly failed on sample %s", sample_name)
+                logger.error("Resfinder failed on sample %s", sample_name)
+                errors.add(sample_name, "resfinder failed")
+                # Con --force no deben quedar los resultados de una ejecución anterior: entrarían en el Excel
+                for kind in ("fullcoverage", "partialcoverage"):
+                    old = os.path.join(OUTPUT_PATH, "csv_samples", f"{sample_name}.{kind}.csv")
+                    if os.path.exists(old):
+                        os.remove(old)
+                        logger.warning("Removed previous resfinder result of %s: %s", sample_name, old)
 
-    run_parallel(process_sample, samples, extra_config.get("jobs", 1))
+    sample_of = (lambda f: os.path.basename(f.strip())[:-len(".fasta")]) if direct_file else (lambda s: s.strip())
+    run_parallel(errors.wrap(process_sample, sample_of), samples, extra_config.get("jobs", 1))
+    errors.save()
 
     logger.info("Resfinder process finished")
     logger.info("Full/partial coverage csv files in %s", os.path.join(OUTPUT_PATH, "csv_samples"))
@@ -199,9 +211,15 @@ def resfinder_run(project_name, config=config, only_output=False, direct_file = 
     df = process_resfinder_samples(RESFINDER_PATH)
     
     OUTPUT_FILE = os.path.join(OUTPUT_PATH, f"{project_name}_resfinder_summary.xlsx")
-    with pd.ExcelWriter(OUTPUT_FILE, engine='openpyxl') as writer:
-        df.to_excel(writer, sheet_name='FullCoverage', index=True)
-    logger.info("Excel file generated %s", OUTPUT_FILE)
+    if df is None:
+        # Ninguna muestra con resultados (p. ej. resfinder falló en todas): sin Excel, y sin dejar el de antes
+        logger.error("No resfinder results for any sample: %s not written", OUTPUT_FILE)
+        if os.path.exists(OUTPUT_FILE):
+            os.remove(OUTPUT_FILE)
+    else:
+        with pd.ExcelWriter(OUTPUT_FILE, engine='openpyxl') as writer:
+            df.to_excel(writer, sheet_name='FullCoverage', index=True)
+        logger.info("Excel file generated %s", OUTPUT_FILE)
     if not extra_config["keep_output"]:
         os.system(f"rm -rf {OUTPUT_PATH_SCRIPT}")
 

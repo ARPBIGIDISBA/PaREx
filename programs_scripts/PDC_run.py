@@ -13,6 +13,7 @@ import csv
 import re
 from modules.general_functions import read_args, execute_command, run_parallel
 from modules.general_functions import configure_logs, init_configs
+from modules.sample_errors import StepErrors
 from typing import List, Tuple, Optional
 from modules.blast_functions import analize_sample, run_blast, get_differences
 
@@ -145,6 +146,7 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
     os.makedirs(PROJECT_PATH, exist_ok=True)
     SPADES_FILES_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "denovo_assemblies_SPAdes")
     OUTPUT_PATH =  os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}", "PDC_results")
+    errors = StepErrors(os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}"), "PDC")
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
 
@@ -197,6 +199,7 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
             execute = False
             logger.error("You have to run first the spades process")
             logger.error("This file does not exist: %s", SPADES_FILE)
+            errors.add(sample_name, "assembly not found")
         
         if execute:
             # First check with nucleotide
@@ -387,7 +390,13 @@ def PDC_run(project_name, config=config, direct_file = None, extra_config={"forc
             executed_samples.append(sample_name)
         return results_data
 
-    for rows in run_parallel(process_sample, samples, extra_config.get("jobs", 1)):
+    sample_of = (lambda f: os.path.basename(f.strip())[:-len(".fasta")]) if direct_file else (lambda x: x.strip())
+
+    results = run_parallel(errors.wrap(process_sample, sample_of), samples, extra_config.get("jobs", 1))
+
+    errors.save()
+
+    for rows in results:
         if rows:
             results_data.extend(rows)
     
