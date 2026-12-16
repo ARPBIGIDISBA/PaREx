@@ -7,6 +7,8 @@ import json
 import os
 import sys
 import shutil
+import threading
+from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
@@ -97,8 +99,12 @@ def memory_per_job_gb(extra_config, fraction=0.85, minimum=4):
             total_kb = next(int(l.split()[1]) for l in f if l.startswith("MemTotal:"))
     except (OSError, StopIteration, ValueError):
         return None
+    total_gb = total_kb / 1024 / 1024 * fraction
+    if extra_config.get("step_cpus") and extra_config.get("cpus"):
+        # Shared CPU pool: RAM in proportion to the CPUs each sample holds, so steps running at once fit
+        return max(minimum, int(total_gb * extra_config["step_cpus"] / extra_config["cpus"]))
     jobs = max(1, int(extra_config.get("jobs", 1) or 1))
-    return max(minimum, int(total_kb / 1024 / 1024 * fraction) // jobs)
+    return max(minimum, int(total_gb) // jobs)
 
 
 def with_option(options, flag, value, *aliases):
@@ -117,10 +123,15 @@ def run_parallel(func, items, jobs=1):
     """
     items = list(items)
     jobs = max(1, int(jobs or 1))
+    # Inside run_step: every sample takes its step's CPUs from the shared pool, so steps running
+    # at once never use more than the -j budget, and the worker threads log with the step name
+    step, cpus = getattr(_local, "step", None), getattr(_local, "cpus", None)
 
     def safe(item):
+        _local.step, _local.cpus = step, cpus
         try:
-            return func(item)
+            with _pool.take(cpus) if (_pool and cpus) else nullcontext():
+                return func(item)
         except Exception:
             logger.exception("Failed processing %s", str(item).strip())
             return None
@@ -130,6 +141,93 @@ def run_parallel(func, items, jobs=1):
     logger.info("Processing %d samples with %d parallel jobs", len(items), jobs)
     with ThreadPoolExecutor(max_workers=jobs) as executor:
         return list(executor.map(safe, items))
+
+
+# ------------------------- shared CPU pool (-j) -------------------------
+# CPUs each sample of a step uses; any other step uses 1
+STEP_CPUS = {"trimmomatic": 4, "SPAdes": 8, "snippy": 4, "ariba": 4}
+
+_local = threading.local()
+_pool = None
+
+
+class CpuPool:
+    """CPU tokens shared by every step running at once: a sample waits until its CPUs are free."""
+
+    def __init__(self, total):
+        self.total = max(1, int(total))
+        self.free = self.total
+        self.cond = threading.Condition()
+
+    @contextmanager
+    def take(self, n):
+        n = min(max(1, int(n)), self.total)
+        with self.cond:
+            self.cond.wait_for(lambda: self.free >= n)
+            self.free -= n
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.free += n
+                self.cond.notify_all()
+
+
+def init_cpu_pool(total):
+    """Create the pool for this run (parex.py -j). Without it run_parallel only uses `jobs`."""
+    global _pool
+    _pool = CpuPool(total)
+    return _pool
+
+
+def cpu_budget(extra_config):
+    return max(1, int(extra_config.get("cpus") or os.cpu_count() or 1))
+
+
+def step_config(extra_config, step):
+    """Copy of extra_config for one step: each sample gets STEP_CPUS[step] CPUs and the step runs
+    as many samples at once as fit in the -j budget (jobs * threads_per_job == CPUs used)."""
+    budget = cpu_budget(extra_config)
+    cost = min(STEP_CPUS.get(step, 1), budget)
+    jobs = max(1, budget // cost)
+    return dict(extra_config, cpus=budget, step=step, step_cpus=cost, jobs=jobs, threads=jobs * cost)
+
+
+def run_step(step, func, project_name, extra_config):
+    """Run one pipeline step (func(project_name, extra_config=...)) with its CPUs and log prefix."""
+    cfg = step_config(extra_config, step)
+    previous = getattr(_local, "step", None), getattr(_local, "cpus", None)
+    _local.step, _local.cpus = step, cfg["step_cpus"]
+    try:
+        return func(project_name, extra_config=cfg)
+    finally:
+        _local.step, _local.cpus = previous
+
+
+def run_phases(phases, project_name, extra_config, serial=False):
+    """Run phases one after another; the steps of a phase at the same time (they do not depend on
+    each other) sharing the CPU pool. serial=True keeps the old order, one step after another.
+    A step that raises does not stop the rest of its phase; the first error is raised at its end."""
+    for phase in phases:
+        if serial or len(phase) == 1:
+            for step, func in phase:
+                run_step(step, func, project_name, extra_config)
+            continue
+        logger.info("Running at the same time: %s", ", ".join(step for step, _ in phase))
+        with ThreadPoolExecutor(max_workers=len(phase)) as executor:
+            futures = [executor.submit(run_step, step, func, project_name, extra_config) for step, func in phase]
+        errors = [f.exception() for f in futures if f.exception() is not None]
+        if errors:
+            raise errors[0]
+
+
+class StepLogFilter(logging.Filter):
+    """Adds %(step_tag)s ("[SPAdes] ") to the records logged while a step runs."""
+
+    def filter(self, record):
+        step = getattr(_local, "step", None)
+        record.step_tag = f"[{step}] " if step else ""
+        return True
 
 
 # Execute a command and log the output
