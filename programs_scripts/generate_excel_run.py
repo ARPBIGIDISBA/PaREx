@@ -144,9 +144,10 @@ def process_resfinder_samples(resfinder_path, sample_id_col="name"):
                 
                 # Categorization based on phenotypes and gene names
                 # Avoid duplicates based on gene name and positions
-                # ResFinder writes "gentamicin"; aph/aad are gene families, so they are matched on the gene name
-                if any(phenotype in ["tobramycin", "gentamicin", "amikacin"] for phenotype in phenotypes) \
-                        or gene.startswith(("aph", "aad")):
+                # Only antipseudomonal aminoglycosides (tobramycin, amikacin). Gentamicin-only genes and aph/aad
+                # without tobramycin/amikacin go to "other" on purpose (gentamicin is not active against P. aeruginosa,
+                # Carla 2026-12-10)
+                if any(phenotype in ["tobramycin", "amikacin"] for phenotype in phenotypes):
                     added_aminoglycoside, sample_data["aminoglycoside"] = check_if_exist(row, added_aminoglycoside, sample_data["aminoglycoside"])
                 elif any(phenotype in ["fluoroquinolones", "ciprofloxacin"] for phenotype in phenotypes):
                     added_fluoroquinolones, sample_data["fluoroquinolones"] = check_if_exist(row, added_fluoroquinolones, sample_data["fluoroquinolones"])
