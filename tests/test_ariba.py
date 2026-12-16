@@ -261,10 +261,44 @@ def test_ariba_run_end_to_end(ariba_project, monkeypatch):
     assert card.loc["S01", "CARD_genes"] == "VIM-2 (100.00%)"
     assert card.loc["S01", "CARD_drug_class"] == "carbapenem, penam"
 
+    assert not (out / "P_ariba_vs_resfinder.xlsx").exists()               # la comparación es opcional
+    assert ariba_run.ariba_compare("P", config=cfg) == str(out / "P_ariba_vs_resfinder.xlsx")
     conc = pd.read_excel(out / "P_ariba_vs_resfinder.xlsx", dtype=str).fillna("")
     got = {(r.sample, r.gene): r.status for r in conc.itertuples()}
     assert got == {("S01", "aac(3)-Ia"): "only resfinder", ("S01", "aac(6')-Ib"): "only ARIBA",
                    ("S01", "blaVIM-2"): "both", ("S02", ""): "only ARIBA run"}
+
+
+def test_ariba_run_selected_databases(ariba_project, monkeypatch):
+    proj, cfg = ariba_project
+    calls = []
+    monkeypatch.setattr(ariba_run, "execute_command", fake_ariba(calls))
+    ariba_run.ariba_run("P", config=cfg, extra_config={"force": False, "ariba_databases": "card"})
+    assert {Path(c[-1]).parent.name for c in calls} == {"card"}
+    names = lambda sel: [n for n, _ in ariba_run.select_databases(cfg, sel)]
+    assert names(None) == names("all") == ["resfinder", "card"]
+    assert names("off,card") == ["off", "card"]                  # pedida a mano corre aunque esté desactivada
+    assert names(["nope", "card"]) == ["card"]                   # la desconocida se ignora con error
+
+
+def test_intrinsic_matches_across_databases(tmp_path):
+    f = tmp_path / "intr.txt"
+    f.write_text("blaOXA-50\nfosA\ncatB7\naph(3')-IIb\nARO:3000001\n")
+    intr = ariba_run.read_intrinsic(str(f))
+    hit = {"ref_id": "r", "identity": 100.0, "coverage": 100.0, "ref_len": 9, "ctg_cov": "", "cluster": "", "flag": "", "ctg": ""}
+    names = ["OXA-50", "FosA", "Pseudomonas aeruginosa catB7", "APH(3')-IIb", "VIM-2", "x"]
+    hits = [dict(hit, ref_id=n) for n in names]
+    ann = {n: {"gene": n} for n in names}
+    ann["x"]["aro"] = "ARO:3000001"
+    full, _ = ariba_run.card_rows(hits, ann, intr)
+    assert [r[0] for r in full] == ["VIM-2"]
+    full, _ = ariba_run.resfinder_rows([dict(hit, ref_id="blaOXA-50"), dict(hit, ref_id="blaVIM-2")], {}, intr)
+    assert [r[0] for r in full] == ["blaVIM-2"]
+
+
+def test_ariba_compare_needs_both_results(ariba_project):
+    proj, cfg = ariba_project
+    assert ariba_run.ariba_compare("P", config=cfg) is None
 
 
 def test_ariba_run_skips_existing_report_unless_force(ariba_project, monkeypatch):

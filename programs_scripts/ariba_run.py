@@ -8,7 +8,7 @@ It runs in parallel to resfinder_run (it does not replace it yet):
     ANALYSIS_<p>/ariba_results/<db>/<sample>/report.tsv          raw ARIBA output
     ANALYSIS_<p>/ariba_results/<db>/csv_samples/<sample>.*.csv   filtered results
     ANALYSIS_<p>/ariba_results/<db>/<p>_ariba_<db>_summary.xlsx
-    ANALYSIS_<p>/ariba_results/<p>_ariba_vs_resfinder.xlsx       concordance with resfinder_run
+    ANALYSIS_<p>/ariba_results/<p>_ariba_vs_resfinder.xlsx       concordance with resfinder_run (ariba_compare)
 
 The resfinder database writes the same csv columns as resfinder_run, so process_resfinder_samples
 can summarise it. Databases are built with ariba_prepare_db.py.
@@ -62,6 +62,15 @@ def read_intrinsic(path):
         return {line.strip() for line in f if line.strip() and not line.startswith("#")}
 
 
+def normalize_gene(name):
+    """Gene name comparable across databases: ResFinder writes blaOXA-50/fosA, CARD OXA-50/FosA and
+    'Pseudomonas aeruginosa catB7'. Lower case, without the species prefix nor 'bla'."""
+    name = name.strip().lower()
+    if name.startswith("pseudomonas aeruginosa "):
+        name = name[len("pseudomonas aeruginosa "):]
+    return name[3:] if name.startswith("bla") else name
+
+
 def parse_report(report_file):
     """ARIBA report.tsv has one row per variant and per contig of each reference found. Collapse to one
     hit per reference, keeping the contig with most assembled bases (then highest identity)."""
@@ -96,11 +105,12 @@ def is_full(hit, gene):
 
 
 def resfinder_rows(hits, annotations, intrinsic):
+    intrinsic = {normalize_gene(g) for g in intrinsic}
     full, partial = [], []
     for hit in hits:
         ann = annotations.get(hit["ref_id"], {})
         gene = ann.get("gene") or hit["ref_id"]
-        if gene in intrinsic:
+        if normalize_gene(gene) in intrinsic:
             continue
         # query_start/end hold the ARIBA cluster and contig: process_resfinder_samples merges hits
         # with equal positions and identity, i.e. alleles of the same locus
@@ -111,11 +121,12 @@ def resfinder_rows(hits, annotations, intrinsic):
 
 
 def card_rows(hits, annotations, intrinsic):
+    intrinsic = {normalize_gene(g) for g in intrinsic}
     full, partial = [], []
     for hit in hits:
         ann = annotations.get(hit["ref_id"], {})
         gene = ann.get("gene") or hit["ref_id"]
-        if gene in intrinsic or ann.get("aro") in intrinsic:
+        if normalize_gene(gene) in intrinsic or normalize_gene(ann.get("aro", "")) in intrinsic:
             continue
         row = [gene, ann.get("aro", ""), ann.get("gene_family", ""), ann.get("drug_class", ""), ann.get("mechanism", ""),
                f"{hit['identity']:.2f}", f"{hit['coverage']:.2f}", hit["ref_len"], hit["ctg_cov"], hit["ref_id"],
@@ -178,6 +189,20 @@ def concordance(resfinder_csv_dir, ariba_csv_dir):
     return pd.DataFrame(rows, columns=["sample", "gene", "status", "resfinder_identity", "ariba_identity"])
 
 
+def select_databases(config, names=None):
+    """(name, db) pairs to run. No names: every database of ARIBA_DATABASES not disabled. With names
+    (list or "card,resfinder"; "all" = every enabled one): exactly those, even if disabled in ariba.json."""
+    databases = config["ARIBA_DATABASES"]
+    if isinstance(names, str):
+        names = [n.strip() for n in names.split(",") if n.strip()]
+    if not names or names == ["all"]:
+        return [(n, db) for n, db in databases.items() if db.get("enabled", True)]
+    unknown = [n for n in names if n not in databases]
+    if unknown:
+        logger.error("Unknown ARIBA database(s) %s. Available in ariba.json: %s", ", ".join(unknown), ", ".join(databases))
+    return [(n, databases[n]) for n in names if n in databases]
+
+
 def ariba_run(project_name, config=config, direct_file=None, extra_config={"force": False, "keep_output": True}):
     '''
         Runs ARIBA for every sample against each enabled database of ARIBA_DATABASES.
@@ -200,9 +225,7 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
     ARIBA_OPTIONS = config.get("ARIBA_OPTIONS", [])
     threads = [] if "--threads" in ARIBA_OPTIONS else ["--threads", str(threads_per_job(extra_config))]
 
-    for db_name, db in config["ARIBA_DATABASES"].items():
-        if not db.get("enabled", True):
-            continue
+    for db_name, db in select_databases(config, extra_config.get("ariba_databases")):
         DB_PATH = os.path.join(config["DATABASE_PATH"], db["path"])
         if not os.path.isdir(os.path.join(DB_PATH, "ariba_db")):
             logger.error("ARIBA database %s not found in %s (build it with ariba_prepare_db.py)", db_name, DB_PATH)
@@ -261,16 +284,22 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
                 df.to_excel(writer, sheet_name=db_name, index=True)
             logger.info("Excel file generated %s", summary)
 
-        if db_name == "resfinder":
-            RESFINDER_CSV = os.path.join(ANALYSIS_PATH, "resfinder_results", "csv_samples")
-            if os.path.isdir(RESFINDER_CSV):
-                comparison = os.path.join(OUTPUT_PATH, f"{project_name}_ariba_vs_resfinder.xlsx")
-                concordance(RESFINDER_CSV, CSV_PATH).to_excel(comparison, index=False)
-                logger.info("Concordance with resfinder_run in %s", comparison)
-            else:
-                logger.info("No resfinder_run results to compare with (%s)", RESFINDER_CSV)
-
     logger.info("ARIBA process finished")
+
+
+def ariba_compare(project_name, config=config):
+    """Gene by gene concordance of resfinder_run (assembly) and ARIBA+ResFinder (reads). Needs both results."""
+    ANALYSIS_PATH = os.path.join(config["PROJECTS_PATH"], project_name, f"ANALYSIS_{project_name}")
+    RESFINDER_CSV = os.path.join(ANALYSIS_PATH, "resfinder_results", "csv_samples")
+    ARIBA_CSV = os.path.join(ANALYSIS_PATH, "ariba_results", "resfinder", "csv_samples")
+    for path, step in ((RESFINDER_CSV, "resfinder"), (ARIBA_CSV, "ariba --db resfinder")):
+        if not os.path.isdir(path):
+            logger.error("No results to compare in %s: run %s first", path, step)
+            return None
+    comparison = os.path.join(ANALYSIS_PATH, "ariba_results", f"{project_name}_ariba_vs_resfinder.xlsx")
+    concordance(RESFINDER_CSV, ARIBA_CSV).to_excel(comparison, index=False)
+    logger.info("Concordance with resfinder_run in %s", comparison)
+    return comparison
 
 
 if __name__ == "__main__":
@@ -280,10 +309,16 @@ if __name__ == "__main__":
     parser.add_argument('--force', action='store_true', help='Run again even if report.tsv exists')
     parser.add_argument('--keep_output', action='store_true', default=True, help='Keep the output files')
     parser.add_argument('-j', '--jobs', type=int, default=1, help='Samples processed in parallel')
+    parser.add_argument('--db', type=str, default=None, help='ARIBA databases, e.g. card,resfinder (default: all enabled)')
+    parser.add_argument('--compare', action='store_true', help='Only build the concordance with resfinder_run')
 
     args = parser.parse_args()
     project_name = args.PROJECT_NAME
     if args.json_config:
         config = init_configs(script_directory, args.json_config, required_keys=["ARIBA_CMD", "ARIBA_DATABASES"])
     configure_logs(project_name, "ariba", config)
-    ariba_run(project_name, config, extra_config={"force": args.force, "keep_output": args.keep_output, "jobs": args.jobs})
+    if args.compare:
+        ariba_compare(project_name, config)
+    else:
+        ariba_run(project_name, config, extra_config={"force": args.force, "keep_output": args.keep_output,
+                                                      "jobs": args.jobs, "ariba_databases": args.db})

@@ -18,7 +18,7 @@ from programs_scripts.modules.general_functions import read_config, check_projec
 from programs_scripts.trimmomatic_run import trimmomatic_run
 from programs_scripts.SPAdes_run import SPAdes_run
 from programs_scripts.resfinder_run import resfinder_run
-from programs_scripts.ariba_run import ariba_run
+from programs_scripts.ariba_run import ariba_run, ariba_compare
 from programs_scripts.oprD_run import oprD_run
 from programs_scripts.piuAD import piuAD_run
 from programs_scripts.mlst_run import mlst_run
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 if __name__ == "__main__":
     OPERATIONS_DEVELOPED = ["create_project", "create_sample_list","resistome", "trimmomatic", "unzip", "novaseq", "projects",
-                             "SPAdes", "resfinder", "ariba", "oprD", "mlst", "gene_absence", "piuAD",
+                             "SPAdes", "resfinder", "ariba", "ariba_compare", "oprD", "mlst", "gene_absence", "piuAD",
                               "analyze", "snippy", "PDC", "generate_excel", "generate_pdf"]
     
     parser = argparse.ArgumentParser(description='Execute pipeline scripts.')
@@ -50,6 +50,8 @@ if __name__ == "__main__":
                         help='Total CPU threads shared by the parallel jobs of trimmomatic, SPAdes and snippy. Default: all CPUs')
 
     # Optional arguments for specific operations
+    parser.add_argument('--db', type=str, default=None,
+                        help='ariba: databases to run, comma separated (e.g. card,resfinder). Default: all enabled in ariba.json')
     parser.add_argument('--protein', action='store_true', 
                         help='Use protein sequences instead of nucleotide sequences for PDC')
     
@@ -71,7 +73,8 @@ if __name__ == "__main__":
         "protein": args.protein,
         "add_full_hyperresistome": args.add_full_hyperresistome,
         "jobs": max(1, args.jobs),
-        "threads": args.threads
+        "threads": args.threads,
+        "ariba_databases": args.db
     }
 
     PROJECT_NAME = args.PROJECT_NAME
@@ -164,6 +167,9 @@ if __name__ == "__main__":
         elif operation == "ariba":
             logger.info(f"Running ARIBA for project {PROJECT_NAME}")
             ariba_run(PROJECT_NAME, extra_config=extra_config)
+        elif operation == "ariba_compare":
+            logger.info(f"Comparing ARIBA+ResFinder with resfinder for project {PROJECT_NAME}")
+            ariba_compare(PROJECT_NAME)
         elif operation == "oprD":
             logger.info(f"Running oprD for project {PROJECT_NAME}")
             oprD_run(PROJECT_NAME, extra_config=extra_config)
