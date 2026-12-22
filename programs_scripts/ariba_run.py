@@ -245,7 +245,6 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
     samples = read_args(project_name, config)
     PROJECT_PATH = os.path.join(config["PROJECTS_PATH"], project_name)
     ANALYSIS_PATH = os.path.join(PROJECT_PATH, f"ANALYSIS_{project_name}")
-    READS_PATH = os.path.join(ANALYSIS_PATH, "FASTQ_Trimmomatic")
     OUTPUT_PATH = os.path.join(ANALYSIS_PATH, "ariba_results")
     ARIBA_CMD = config["ARIBA_CMD"]
     ARIBA_OPTIONS = config.get("ARIBA_OPTIONS", [])
@@ -274,11 +273,11 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
 
         def process_sample(sample_name):
             sample_name = sample_name.strip()
-            r1 = os.path.join(READS_PATH, f"{sample_name}_trim_R1.fastq")
-            r2 = os.path.join(READS_PATH, f"{sample_name}_trim_R2.fastq")
-            if not (os.path.exists(r1) and os.path.exists(r2)):
-                logger.error("Trimmed reads not found for %s (run trimmomatic first): %s %s", sample_name, r1, r2)
+            reads = find_reads(PROJECT_PATH, project_name, sample_name)
+            if reads is None:
+                logger.error("No FASTQ found for %s (trimmed or raw); skipping ARIBA %s", sample_name, db_name)
                 return
+            r1, r2 = reads
             out_dir = os.path.join(DB_OUTPUT, sample_name)
             report = os.path.join(out_dir, "report.tsv")
             if os.path.exists(report) and not extra_config.get("force"):
@@ -322,6 +321,20 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
             logger.info("Excel file generated %s", summary)
 
     logger.info("ARIBA process finished")
+
+
+def find_reads(project_path, project_name, sample_name):
+    """(R1, R2) for ARIBA: the Trimmomatic reads if they exist, else the raw FASTQ (.fastq.gz or .fastq),
+    as SPAdes and snippy do. None if there are none."""
+    trimmed = os.path.join(project_path, f"ANALYSIS_{project_name}", "FASTQ_Trimmomatic", f"{sample_name}_trim_R%s.fastq")
+    raw = os.path.join(project_path, f"FASTQ_{project_name}", f"{sample_name}_R%s_001.fastq")
+    for pattern in (trimmed, raw + ".gz", raw):
+        r1, r2 = pattern % 1, pattern % 2
+        if os.path.exists(r1) and os.path.exists(r2):
+            if pattern != trimmed:
+                logger.warning("Trimmed FASTQ not found for %s; running ARIBA on the raw FASTQ %s", sample_name, r1)
+            return r1, r2
+    return None
 
 
 def ariba_compare(project_name, config=config):

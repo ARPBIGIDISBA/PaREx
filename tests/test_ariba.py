@@ -359,3 +359,29 @@ def test_read_annotations_follows_ariba_rename(tmp_path):
     assert ann["ant_2____Ia_6_AJ871915"]["gene"] == "ant(2'')-Ia"
     assert ann["ant_2__-Ia_6_AJ871915"]["gene"] == "ant(2'')-Ia"
     assert ann["blaOXA50_1_AY306130"]["gene"] == "blaOXA-50"
+
+
+def test_ariba_run_uses_raw_fastq_without_trimmomatic(ariba_project, monkeypatch, caplog):
+    """Like SPAdes and snippy: trimmed reads first, then the raw FASTQ (.gz or not); no FASTQ -> sample skipped."""
+    proj, cfg = ariba_project
+    raw = proj / "FASTQ_P"
+    raw.mkdir()
+    for r in ("R1", "R2"):
+        (raw / f"S03_{r}_001.fastq.gz").write_text("x")
+        (raw / f"S01_{r}_001.fastq.gz").write_text("x")       # S01 has trimmed reads: those win
+    (proj / "SAMPLES_LIST_P").write_text("S01\nS03\nS04\n")   # S04: no FASTQ at all
+    calls = []
+
+    def fake(cmd):
+        calls.append(cmd)
+        Path(cmd[-1]).mkdir(parents=True)
+        report(Path(cmd[-1]) / "report.tsv", [])
+        return True
+    monkeypatch.setattr(ariba_run, "execute_command", fake)
+    ariba_run.ariba_run("P", config=cfg, extra_config={"force": False, "ariba_databases": "resfinder"})
+
+    reads = {Path(c[-1]).name: (c[-3], c[-2]) for c in calls}
+    assert set(reads) == {"S01", "S03"}
+    assert reads["S01"][0].endswith("FASTQ_Trimmomatic/S01_trim_R1.fastq")
+    assert reads["S03"] == (str(raw / "S03_R1_001.fastq.gz"), str(raw / "S03_R2_001.fastq.gz"))
+    assert "running ARIBA on the raw FASTQ" in caplog.text and "No FASTQ found for S04" in caplog.text
