@@ -1,4 +1,6 @@
 #!/bin/bash
+# Needs bash ([[ ]]): with "sh install.sh" every tool would be skipped silently
+if [ -z "$BASH_VERSION" ]; then exec bash "$0" "$@"; fi
 
 # Directorio de instalación por defecto
 # INSTALL_DIR=/root/code/Programs
@@ -183,13 +185,17 @@ fi
 
 if [[ "$INSTALL_ARIBA" == "y" ]]; then
     # ARIBA 2.14.6 (bioconda) in a self-contained env at $INSTALL_DIR/ariba via micromamba (no sudo, no conda init).
-    # ARIBA_CMD in configs/ariba.json: ["$INSTALL_DIR/micromamba/bin/micromamba", "run", "-p", "$INSTALL_DIR/ariba", "ariba"]
+    # ARIBA_CMD in configs/ariba.json: ["$INSTALL_DIR/micromamba/bin/micromamba", "run", "-p", "$INSTALL_DIR/ariba", "$INSTALL_DIR/ariba/bin/ariba"]
     echo "📥 Installing ARIBA..."
     cd "$INSTALL_DIR"
     mkdir -p micromamba && \
     curl -sSL https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C micromamba bin/micromamba && \
+    # --no-rc --override-channels: only conda-forge and bioconda, ignoring any ~/.condarc of the machine
+    # (it may add the commercial Anaconda "defaults" channel, whose terms of service may require a licence)
     MAMBA_ROOT_PREFIX="$INSTALL_DIR/micromamba/root" "$INSTALL_DIR/micromamba/bin/micromamba" create -y \
-        -p "$INSTALL_DIR/ariba" -c conda-forge -c bioconda ariba=2.14.6 && \
+        --no-rc --override-channels -p "$INSTALL_DIR/ariba" -c conda-forge -c bioconda ariba=2.14.6 && \
     (cd /tmp && "$INSTALL_DIR/micromamba/bin/micromamba" run -p "$INSTALL_DIR/ariba" ariba version | grep -q "Everything looks OK: True") && \
-    echo "🎉 ARIBA installed successfully." || echo "❌ Error installing ARIBA."
+    echo "🎉 ARIBA installed successfully. In programs_scripts/configs/ariba.json set:" && \
+    echo "    \"ARIBA_CMD\": [\"$INSTALL_DIR/micromamba/bin/micromamba\", \"run\", \"-p\", \"$INSTALL_DIR/ariba\", \"$INSTALL_DIR/ariba/bin/ariba\"]," || \
+    echo "❌ Error installing ARIBA."
 fi

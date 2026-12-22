@@ -82,7 +82,7 @@ Notes:
 
    ```bash
    chmod 755 install.sh
-   sh install.sh 
+   bash install.sh <install_dir> 
    ```
 
 OR alternatively you can install them manually as described below.
