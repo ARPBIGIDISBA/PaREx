@@ -116,3 +116,12 @@ def test_snippy_parallel_passes_cpus(project, monkeypatch):
     assert sorted(os.path.basename(opt(c, "--outdir")) for c in rec.calls) == SAMPLES
     assert all(opt(c, "--cpus") == "4" and "--ram" in c for c in rec.calls)
     assert rec.peak > 1
+
+
+def test_execute_command_new_session_detaches_from_terminal():
+    """ARIBA stops on any signal (SIGWINCH when the terminal is resized): it runs in its own session."""
+    import os, sys
+    from modules.general_functions import execute_command
+    code = "import os,sys; sys.exit(0 if os.getsid(0) == os.getpid() else 3)"
+    assert execute_command([sys.executable, "-c", code], new_session=True)
+    assert not execute_command([sys.executable, "-c", code])

@@ -231,15 +231,17 @@ class StepLogFilter(logging.Filter):
 
 
 # Execute a command and log the output
-def execute_command(command, cwd=None):
+def execute_command(command, cwd=None, new_session=False):
     """Run command (list, no shell), stream its stdout+stderr to the debug log and return True on exit code 0.
 
     stderr is merged into stdout so a chatty tool cannot fill an unread pipe and block.
+    new_session=True detaches the command from the terminal, so terminal signals (e.g. SIGWINCH when the
+    window is resized) do not reach it: ARIBA stops on any signal it receives.
     """
     try:
         logger.debug("Executing command line: %s", ' '.join(command))
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              universal_newlines=True, cwd=cwd) as process:
+                              universal_newlines=True, cwd=cwd, start_new_session=new_session) as process:
             for line in process.stdout:
                 logger.debug(line.rstrip())
             return_code = process.wait()

@@ -95,7 +95,7 @@ def test_build_prepareref_replaces_previous_db(tmp_path, resfinder_src, monkeypa
     (out / "ariba_db" / "old").write_text("x")
     calls = []
 
-    def fake(cmd):
+    def fake(cmd, **kwargs):
         calls.append(cmd)
         assert not Path(cmd[-1]).exists()          # prepareref no acepta un directorio existente
         Path(cmd[-1]).mkdir()
@@ -244,7 +244,7 @@ def fake_ariba(calls):
         ("card", "S02"): [],
     }
 
-    def fake(cmd):
+    def fake(cmd, **kwargs):
         calls.append(cmd)
         out = Path(cmd[-1])
         out.mkdir(parents=True)
@@ -372,7 +372,7 @@ def test_ariba_run_uses_raw_fastq_without_trimmomatic(ariba_project, monkeypatch
     (proj / "SAMPLES_LIST_P").write_text("S01\nS03\nS04\n")   # S04: no FASTQ at all
     calls = []
 
-    def fake(cmd):
+    def fake(cmd, **kwargs):
         calls.append(cmd)
         Path(cmd[-1]).mkdir(parents=True)
         report(Path(cmd[-1]) / "report.tsv", [])

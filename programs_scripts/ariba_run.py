@@ -288,7 +288,8 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
                 command = ARIBA_CMD + ["run"] + threads + ARIBA_OPTIONS + db.get("options", []) + \
                     [os.path.join(DB_PATH, "ariba_db"), r1, r2, out_dir]
                 logger.info("Running ARIBA %s on %s", db_name, sample_name)
-                if not execute_command(command) or not os.path.exists(report):
+                # own session: ARIBA stops on any signal, also the SIGWINCH of resizing the terminal
+                if not execute_command(command, new_session=True) or not os.path.exists(report):
                     logger.error("ARIBA %s failed on sample %s", db_name, sample_name)
                     return
             hits = parse_report(report)
