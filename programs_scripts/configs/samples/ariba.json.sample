@@ -1,17 +1,18 @@
 {
     "ARIBA_CMD": ["ariba"],
     "ARIBA_OPTIONS": [],
+    "ARIBA_DATABASES_PATH": "/path/to/Programs/ariba_databases",
     "VALID_FLAGS": [27, 155, 539, 655, 667],
     "ARIBA_DATABASES": {
         "resfinder": {
             "enabled": true,
-            "path": "ariba/resfinder",
+            "path": "resfinder",
             "options": [],
             "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"
         },
         "card": {
             "enabled": true,
-            "path": "ariba/card",
+            "path": "card",
             "options": [],
             "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt",
             "classification": "ariba/card/CLASSIFICATION_PAER_CARD.tsv"

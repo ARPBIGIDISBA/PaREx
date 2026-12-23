@@ -196,6 +196,7 @@ if [[ "$INSTALL_ARIBA" == "y" ]]; then
         --no-rc --override-channels -p "$INSTALL_DIR/ariba" -c conda-forge -c bioconda ariba=2.14.6 && \
     (cd /tmp && "$INSTALL_DIR/micromamba/bin/micromamba" run -p "$INSTALL_DIR/ariba" ariba version | grep -q "Everything looks OK: True") && \
     echo "🎉 ARIBA installed successfully. In programs_scripts/configs/ariba.json set:" && \
-    echo "    \"ARIBA_CMD\": [\"$INSTALL_DIR/micromamba/bin/micromamba\", \"run\", \"-p\", \"$INSTALL_DIR/ariba\", \"$INSTALL_DIR/ariba/bin/ariba\"]," || \
+    echo "    \"ARIBA_CMD\": [\"$INSTALL_DIR/micromamba/bin/micromamba\", \"run\", \"-p\", \"$INSTALL_DIR/ariba\", \"$INSTALL_DIR/ariba/bin/ariba\"]," && \
+    echo "    \"ARIBA_DATABASES_PATH\": \"$INSTALL_DIR/ariba_databases\",   (build them with programs_scripts/ariba_prepare_db.py)" || \
     echo "❌ Error installing ARIBA."
 fi

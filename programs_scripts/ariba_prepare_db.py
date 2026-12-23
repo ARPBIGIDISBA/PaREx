@@ -177,7 +177,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build an ARIBA database for PaREx from a pinned source.")
     parser.add_argument("database", choices=["resfinder", "card"])
     parser.add_argument("source", help="resfinder_db directory or card.json")
-    parser.add_argument("out_dir", help="Output directory, e.g. <DATABASE_PATH>/ariba/resfinder")
+    parser.add_argument("out_dir", help="Output directory, e.g. <ARIBA_DATABASES_PATH>/resfinder (Programs/ariba_databases/resfinder)")
     parser.add_argument("--ariba-cmd", default="ariba", help="ARIBA command, e.g. 'docker run --rm -v ... staphb/ariba ariba'")
     parser.add_argument("--no-prepareref", action="store_true", help="Only write refs.fa/refs.tsv/annotations.tsv")
     args = parser.parse_args()

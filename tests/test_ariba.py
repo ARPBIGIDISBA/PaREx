@@ -260,9 +260,9 @@ def ariba_project(tmp_path):
     rcsv.mkdir(parents=True)
     (rcsv / "S01.fullcoverage.csv").write_text("name;identity\nblaVIM-2;100\naac(3)-Ia;99,8\n")
     cfg = {"PROJECTS_PATH": str(tmp_path / "proj"), "DATABASE_PATH": str(db), "ARIBA_CMD": ["ariba"],
-           "ARIBA_OPTIONS": [], "VALID_FLAGS": [27, 539],
-           "ARIBA_DATABASES": {"resfinder": {"path": "ariba/resfinder", "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"},
-                               "card": {"path": "ariba/card", "options": ["--nucmer_min_id", "90"],
+           "ARIBA_DATABASES_PATH": str(db / "ariba"), "ARIBA_OPTIONS": [], "VALID_FLAGS": [27, 539],
+           "ARIBA_DATABASES": {"resfinder": {"path": "resfinder", "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"},
+                               "card": {"path": "card", "options": ["--nucmer_min_id", "90"],
                                         "classification": "ariba/card/CLASS.tsv"},
                                "off": {"path": "ariba/none", "enabled": False}}}
     return proj, cfg

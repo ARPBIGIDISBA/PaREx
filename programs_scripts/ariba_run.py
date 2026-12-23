@@ -11,6 +11,9 @@ It runs in parallel to resfinder_run (it does not replace it yet):
     ANALYSIS_<p>/ariba_results/<db>/<p>_ariba_<db>_summary.xlsx              summary of the complete genes
     ANALYSIS_<p>/ariba_results/<p>_ariba_vs_resfinder.xlsx                    concordance with resfinder_run (ariba_compare)
 
+Databases: ARIBA_DATABASES_PATH/<path> (built with ariba_prepare_db.py, not versioned, e.g. Programs/ariba_databases/card).
+The intrinsic and classification files of each database are relative to DATABASE_PATH (PaREX-databases).
+
 Filtering order (Carla, 2026-12-16): drop intrinsic genes, then split complete / not complete by the ARIBA flag.
 The resfinder database writes the same csv columns as resfinder_run (plus flag and mutations), so
 process_resfinder_samples can summarise it. Databases are built with ariba_prepare_db.py.
@@ -303,8 +306,15 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
         valid_flags = set(DEFAULT_VALID_FLAGS)
         logger.warning("No VALID_FLAGS in ariba.json: using the provisional flags %s", sorted(valid_flags))
 
+    # generated databases (ariba_prepare_db.py) live with the tool, e.g. Programs/ariba_databases/<db>;
+    # intrinsic and classification files are Carla's and stay in DATABASE_PATH (PaREX-databases)
+    databases_root = config.get("ARIBA_DATABASES_PATH")
+    if not databases_root:
+        databases_root = config["DATABASE_PATH"]
+        logger.warning("No ARIBA_DATABASES_PATH in ariba.json: ARIBA database paths are relative to DATABASE_PATH")
+
     for db_name, db in select_databases(config, extra_config.get("ariba_databases")):
-        DB_PATH = os.path.join(config["DATABASE_PATH"], db["path"])
+        DB_PATH = os.path.join(databases_root, db["path"])
         if not os.path.isdir(os.path.join(DB_PATH, "ariba_db")):
             logger.error("ARIBA database %s not found in %s (build it with ariba_prepare_db.py)", db_name, DB_PATH)
             continue
