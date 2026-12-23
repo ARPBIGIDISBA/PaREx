@@ -53,7 +53,12 @@ def translate_amino_acid(value, value_c=""):
     for key, translate in amino_acids.items():
         # Replace all the ocurrencies of the key in the string by its corresponding value
         value = value.replace(key, translate)
-    
+
+    # snpEff escribe el codón de parada de dos formas, p.Gln10* y p.Gln10Ter: las dos son un stop.
+    # Ter solo se mantiene cuando abre la notación (Ter443ext, pérdida del codón de parada).
+    if value.endswith("Ter"):
+        value = value[:-len("Ter")] + "Stop"
+
     try:
         if value.find("del") > 0 or value.find("ins") > 0:
             value = value.replace("p.", "")

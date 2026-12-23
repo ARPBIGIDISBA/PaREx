@@ -8,7 +8,12 @@ from snippy_run import translate_amino_acid, update_dataframe
     ("p.Thr105Ala", "", ["T105A"]),
     ("p.Gly229_Tyr230del", "", ["G229_Y230del"]),
     ("p.Trp50*", "", ["W50Stop"]),
+    # snpEff también escribe el codón de parada como Ter: tiene que dar lo mismo que *
+    ("p.Trp50Ter", "", ["W50Stop"]),
+    ("p.Gln10Ter", "", ["Q10Stop"]),
+    ("p.Gln142Ter", "", ["Q142Stop"]),
     ("p.Ter443ext*?", "", ["Ter443ext"]),
+    ("p.Ter443ext", "", ["Ter443ext"]),
     # frameshift: se usa la notación c. (nt)
     ("p.Ala10fs", "c.28_35delGCCGGCCA", ["nt28_35del"]),
     ("p.Ala10fs", "c.28dupG", ["nt28dupG"]),
