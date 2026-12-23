@@ -125,3 +125,35 @@ def test_execute_command_new_session_detaches_from_terminal():
     code = "import os,sys; sys.exit(0 if os.getsid(0) == os.getpid() else 3)"
     assert execute_command([sys.executable, "-c", code], new_session=True)
     assert not execute_command([sys.executable, "-c", code])
+
+
+def test_stop_sessions_ends_detached_commands():
+    """Ctrl+C does not reach commands in their own session: stop_sessions() ends them (and their children)."""
+    import sys, threading, time
+    from modules import general_functions as gf
+    result = {}
+    t = threading.Thread(target=lambda: result.update(ok=gf.execute_command(
+        [sys.executable, "-c", "import time; time.sleep(30)"], new_session=True)))
+    start = time.time()
+    t.start()
+    while not gf._sessions and time.time() - start < 5:
+        time.sleep(0.05)
+    assert gf.stop_sessions() == 1
+    t.join(10)
+    assert not t.is_alive() and result["ok"] is False and time.time() - start < 10
+    assert not gf._sessions
+
+
+def test_interrupt_skips_queued_samples(monkeypatch):
+    """After Ctrl+C the samples still queued are not started."""
+    from modules import general_functions as gf
+    monkeypatch.setattr(gf, "_stopping", __import__("threading").Event())
+    done = []
+
+    def work(item):
+        done.append(item)
+        if item == 2:
+            gf._stopping.set()
+        return item
+    assert gf.run_parallel(work, range(6), 1) == [0, 1, 2, None, None, None]
+    assert done == [0, 1, 2] and gf.execute_command(["true"]) is False

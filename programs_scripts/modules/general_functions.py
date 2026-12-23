@@ -7,7 +7,9 @@ import json
 import os
 import sys
 import shutil
+import signal
 import threading
+import time
 from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 
@@ -128,6 +130,8 @@ def run_parallel(func, items, jobs=1):
     step, cpus = getattr(_local, "step", None), getattr(_local, "cpus", None)
 
     def safe(item):
+        if _stopping.is_set():
+            return None
         _local.step, _local.cpus = step, cpus
         try:
             with _pool.take(cpus) if (_pool and cpus) else nullcontext():
@@ -231,6 +235,44 @@ class StepLogFilter(logging.Filter):
 
 
 # Execute a command and log the output
+# Commands started with new_session=True: Ctrl+C does not reach them, so stop_sessions() ends them
+_sessions = set()
+_sessions_lock = threading.Lock()
+# Set on Ctrl+C: run_parallel skips the samples still queued and no new command starts
+_stopping = threading.Event()
+
+
+def stop_sessions(signum=signal.SIGTERM):
+    """Send signum to every command running in its own session (and to its children)."""
+    with _sessions_lock:
+        processes = list(_sessions)
+    for process in processes:
+        try:
+            os.killpg(process.pid, signum)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return len(processes)
+
+
+def stop_sessions_on_interrupt():
+    """Ctrl+C (or kill) also stops the detached commands, then interrupts parex as usual."""
+    def handler(signum, frame):
+        _stopping.set()
+        if stop_sessions():
+            logger.warning("Interrupted: stopping the running ARIBA processes")
+            # ARIBA's worker processes may survive SIGTERM and keep the output pipe open
+            for _ in range(30):
+                if not _sessions:
+                    break
+                time.sleep(0.1)
+            stop_sessions(signal.SIGKILL)
+        if signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        sys.exit(128 + signum)
+    signal.signal(signal.SIGINT, handler)
+    signal.signal(signal.SIGTERM, handler)
+
+
 def execute_command(command, cwd=None, new_session=False):
     """Run command (list, no shell), stream its stdout+stderr to the debug log and return True on exit code 0.
 
@@ -238,13 +280,23 @@ def execute_command(command, cwd=None, new_session=False):
     new_session=True detaches the command from the terminal, so terminal signals (e.g. SIGWINCH when the
     window is resized) do not reach it: ARIBA stops on any signal it receives.
     """
+    if _stopping.is_set():
+        return False
     try:
         logger.debug("Executing command line: %s", ' '.join(command))
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               universal_newlines=True, cwd=cwd, start_new_session=new_session) as process:
-            for line in process.stdout:
-                logger.debug(line.rstrip())
-            return_code = process.wait()
+            if new_session:
+                with _sessions_lock:
+                    _sessions.add(process)
+            try:
+                for line in process.stdout:
+                    logger.debug(line.rstrip())
+                return_code = process.wait()
+            finally:
+                if new_session:
+                    with _sessions_lock:
+                        _sessions.discard(process)
         if return_code != 0:
             logger.warning("Command %s exited with code %s", command[0], return_code)
         return return_code == 0

@@ -15,7 +15,8 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), 'program
 
 
 from modules.general_functions import (read_config, check_project, execute_command, init_cpu_pool,
-                                         run_step, run_phases, StepLogFilter)
+                                         run_step, run_phases, StepLogFilter,
+                                         stop_sessions_on_interrupt)
 from programs_scripts.trimmomatic_run import trimmomatic_run
 from programs_scripts.SPAdes_run import SPAdes_run
 from programs_scripts.resfinder_run import resfinder_run
@@ -69,6 +70,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     CPUS = max(1, args.jobs or args.threads or os.cpu_count() or 1)
     init_cpu_pool(CPUS)
+    stop_sessions_on_interrupt()
 
     extra_config = {
         "force": args.force,

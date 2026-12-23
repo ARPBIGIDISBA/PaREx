@@ -334,7 +334,10 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
                 logger.info("ARIBA %s report for %s already exists, skipping", db_name, sample_name)
             else:
                 if os.path.isdir(out_dir):
-                    shutil.rmtree(out_dir)  # ariba run refuses an existing output directory
+                    shutil.rmtree(out_dir, ignore_errors=True)  # ariba run refuses an existing output directory
+                if os.path.isdir(out_dir):
+                    logger.error("Could not remove %s (is another ARIBA still running on it?)", out_dir)
+                    return
                 command = ARIBA_CMD + ["run"] + threads + ARIBA_OPTIONS + db.get("options", []) + \
                     [os.path.join(DB_PATH, "ariba_db"), r1, r2, out_dir]
                 logger.info("Running ARIBA %s on %s", db_name, sample_name)
