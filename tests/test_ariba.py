@@ -192,6 +192,38 @@ def test_card_rows_filters_by_gene_or_aro():
     assert row["mutations"] == "A1B C2D" and row["flag"] == 27
 
 
+def test_parex_class_labels():
+    full, partial = hit("x", flag=27, identity=100.0), hit("x", flag=539, identity=100.0)
+    assert ariba_run.parex_class("BETA-LACTAMASES", full) == "beta"
+    assert ariba_run.parex_class("AMINOGLUCOSIDOS", full) == "aminoglycoside"
+    assert ariba_run.parex_class("Quinolones resistance genes", full) == "fluoroquinolones"
+    assert ariba_run.parex_class("INTRINSECO", full) == "intrinsic"
+    assert ariba_run.parex_class("Other", full) == ariba_run.parex_class("OTHER", full) == "other"
+    assert ariba_run.parex_class("algo nuevo", full) == "other"
+    rule = "aminoglucosidos/SOLO SI ID ESTA AL 100% (27)"
+    assert ariba_run.parex_class(rule, full) == "aminoglycoside"
+    assert ariba_run.parex_class(rule, partial) == "other"
+    assert ariba_run.parex_class(rule, hit("x", flag=27, identity=99.6)) == "other"
+
+
+def test_card_rows_classification(tmp_path):
+    f = tmp_path / "class.tsv"
+    f.write_text("\ufeffCLASIFICACION PAREX\tref_id\tgene\n"
+                 "BETA-LACTAMASES\tx\tVIM-2\nINTRINSECO\ty\tPDC-1\nQuinolones resistance genes\tz\tQnrVC1\n",
+                 encoding="utf-8")
+    classification = ariba_run.read_classification(str(f))
+    assert classification == {"x": "BETA-LACTAMASES", "y": "INTRINSECO", "z": "Quinolones resistance genes"}
+    # z is the ariba-renamed ref of the annotation row with ref_id z-1
+    ann = {"x": {"ref_id": "x", "gene": "VIM-2"}, "y": {"ref_id": "y", "gene": "PDC-1"},
+           "z_1": {"ref_id": "z", "gene": "QnrVC1"}, "w": {"ref_id": "w", "gene": "sul1"}}
+    complete, _ = ariba_run.card_rows([hit("x"), hit("y"), hit("z_1"), hit("w")], ann, set(),
+                                      classification=classification)
+    rows = [dict(zip(ariba_run.CARD_HEADER, r)) for r in complete]
+    assert [(r["name"], r["parex_class"]) for r in rows] == [("VIM-2", "beta"), ("QnrVC1", "fluoroquinolones"),
+                                                            ("sul1", "")]
+    assert ariba_run.read_classification(str(tmp_path / "missing.tsv")) == {}
+
+
 def test_read_intrinsic_inline_comments(tmp_path):
     f = tmp_path / "intr.txt"
     f.write_text("# cabecera\nMexA   # por nombre\n\nARO:3000377\n  # solo comentario\n")
@@ -215,6 +247,7 @@ def ariba_project(tmp_path):
         (db / "ariba" / name / "VERSION.txt").write_text(f"database: {name}\n")
     (db / "resfinder").mkdir(parents=True)
     (db / "resfinder" / "INTRINSIC_PAER_GENES.txt").write_text("blaOXA-50\n")
+    (db / "ariba" / "card" / "CLASS.tsv").write_text("CLASIFICACION PAREX\tref_id\nBETA-LACTAMASES\tc_vim\n")
 
     proj = tmp_path / "proj" / "P"
     (proj / "ANALYSIS_P" / "FASTQ_Trimmomatic").mkdir(parents=True)
@@ -229,7 +262,8 @@ def ariba_project(tmp_path):
     cfg = {"PROJECTS_PATH": str(tmp_path / "proj"), "DATABASE_PATH": str(db), "ARIBA_CMD": ["ariba"],
            "ARIBA_OPTIONS": [], "VALID_FLAGS": [27, 539],
            "ARIBA_DATABASES": {"resfinder": {"path": "ariba/resfinder", "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"},
-                               "card": {"path": "ariba/card", "options": ["--nucmer_min_id", "90"]},
+                               "card": {"path": "ariba/card", "options": ["--nucmer_min_id", "90"],
+                                        "classification": "ariba/card/CLASS.tsv"},
                                "off": {"path": "ariba/none", "enabled": False}}}
     return proj, cfg
 
@@ -282,6 +316,7 @@ def test_ariba_run_end_to_end(ariba_project, monkeypatch):
     card = pd.read_excel(out / "card" / "P_ariba_card_summary.xlsx", index_col=0, dtype=str).fillna("")
     assert card.loc["S01", "CARD_genes"] == "VIM-2 (100.00%)"
     assert card.loc["S01", "CARD_drug_class"] == "carbapenem, penam"
+    assert card.loc["S01", "CARD_beta_lactamases"] == "VIM-2 (100.00%)" and card.loc["S01", "CARD_other"] == ""
 
     assert not (out / "P_ariba_vs_resfinder.xlsx").exists()               # la comparación es opcional
     assert ariba_run.ariba_compare("P", config=cfg) == str(out / "P_ariba_vs_resfinder.xlsx")

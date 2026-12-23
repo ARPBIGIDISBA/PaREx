@@ -35,7 +35,13 @@ RESFINDER_HEADER = ["name", "identity", "coverage", "ref_start_pos", "ref_end_po
                     "ref_id", "query_id", "query_start_pos", "query_end_pos", "ref_acc", "grade", "phenotypes",
                     "flag", "mutations"]
 CARD_HEADER = ["name", "aro", "gene_family", "drug_class", "mechanism", "identity", "coverage", "ref_seq_length",
-               "ctg_cov", "ref_id", "cluster", "flag", "mutations"]
+               "ctg_cov", "ref_id", "cluster", "flag", "mutations", "parex_class"]
+
+# PaREx class of each CARD reference (Carla, 2026-12-23): column CLASIFICACION PAREX of the classification tsv
+# (ariba.json "classification"), one row per ref_id. Same groups as the resfinder summary (process_resfinder_samples).
+CLASSIFICATION_COLUMN = "CLASIFICACION PAREX"
+PAREX_CLASSES = {"aminoglycoside": "CARD_aminoglycosides", "fluoroquinolones": "CARD_fluoroquinolones",
+                 "beta": "CARD_beta_lactamases", "other": "CARD_other"}
 
 # ARIBA flag (report.tsv column 'flag', ariba/flag.py) is a sum of bits:
 #     1 assembled                       16 unique_contig                      256 hit_both_strands
@@ -78,6 +84,35 @@ def read_intrinsic(path):
         return set()
     with open(path) as f:
         return {line.split("#", 1)[0].strip() for line in f if line.split("#", 1)[0].strip()}
+
+
+def read_classification(path):
+    """{ref_id: label} from the CLASIFICACION PAREX column. Missing file -> {} (no CARD classification)."""
+    if not path or not os.path.exists(path):
+        logger.warning("CARD classification file not found: %s. CARD genes will not be classified", path)
+        return {}
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return {row["ref_id"]: (row.get(CLASSIFICATION_COLUMN) or "").strip()
+                for row in csv.DictReader(f, delimiter="\t") if row.get("ref_id")}
+
+
+def parex_class(label, hit):
+    """PaREx group for a CARD hit from Carla's label; 'intrinsic' genes are dropped.
+    'aminoglucosidos/SOLO SI ID ESTA AL 100% (27)': aminoglycoside only at 100 % identity with flag 27, else other."""
+    label = label.strip().upper()
+    if label.startswith("INTRINSEC"):
+        return "intrinsic"
+    if label.startswith("BETA"):
+        return "beta"
+    if label.startswith("AMINOGLUC"):
+        if "100" in label:
+            return "aminoglycoside" if hit["identity"] == 100 and hit["flag"] == 27 else "other"
+        return "aminoglycoside"
+    if label.startswith("QUINOLON"):
+        return "fluoroquinolones"
+    if label and label != "OTHER":
+        logger.warning("Unknown CARD PaREx class '%s': counted as other", label)
+    return "other"
 
 
 def normalize_gene(name):
@@ -144,18 +179,25 @@ def resfinder_rows(hits, annotations, intrinsic, valid_flags=DEFAULT_VALID_FLAGS
     return complete, not_complete
 
 
-def card_rows(hits, annotations, intrinsic, valid_flags=DEFAULT_VALID_FLAGS):
-    """(complete, not_complete) csv rows: intrinsic genes (name or ARO) are dropped first, then split by flag."""
+def card_rows(hits, annotations, intrinsic, valid_flags=DEFAULT_VALID_FLAGS, classification=None):
+    """(complete, not_complete) csv rows: intrinsic genes (name or ARO in the intrinsic list, or classified
+    INTRINSECO) are dropped first, then split by flag. classification: {ref_id: label} (read_classification)."""
     intrinsic = {normalize_gene(g) for g in intrinsic}
+    classification = classification or {}
     complete, not_complete = [], []
     for hit in hits:
         ann = annotations.get(hit["ref_id"], {})
         gene = ann.get("gene") or hit["ref_id"]
         if normalize_gene(gene) in intrinsic or normalize_gene(ann.get("aro", "")) in intrinsic:
             continue
+        # report.tsv carries the ariba-renamed ref; the annotation row keeps the original ref_id
+        label = classification.get(ann.get("ref_id", hit["ref_id"]), classification.get(hit["ref_id"]))
+        group = parex_class(label, hit) if label is not None else ""
+        if group == "intrinsic":
+            continue
         row = [gene, ann.get("aro", ""), ann.get("gene_family", ""), ann.get("drug_class", ""), ann.get("mechanism", ""),
                f"{hit['identity']:.2f}", f"{hit['coverage']:.2f}", hit["ref_len"], hit["ctg_cov"], hit["ref_id"],
-               hit["cluster"], hit["flag"], " ".join(hit["mutations"])]
+               hit["cluster"], hit["flag"], " ".join(hit["mutations"]), group]
         (complete if is_complete(hit, valid_flags) else not_complete).append(row)
     return complete, not_complete
 
@@ -179,8 +221,14 @@ def card_summary(csv_dir):
         def joined(col):
             values = sorted({v.strip() for cell in df[col] for v in cell.split("|") if v.strip()})
             return ", ".join(values)
+        groups = {}
+        if "parex_class" in df.columns:   # same groups as the resfinder summary
+            for group, column in PAREX_CLASSES.items():
+                sub = df[df["parex_class"] == group]
+                groups[column] = ", ".join(f"{g} ({i}%)" for g, i in zip(sub["name"], sub["identity"]))
         rows.append({
             "STRAIN ID": sample,
+            **groups,
             "CARD_genes": ", ".join(f"{g} ({i}%)" for g, i in zip(df["name"], df["identity"])),
             "CARD_gene_family": joined("gene_family"),
             "CARD_drug_class": joined("drug_class"),
@@ -262,6 +310,8 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
             continue
         annotations = read_annotations(DB_PATH)
         intrinsic = read_intrinsic(os.path.join(config["DATABASE_PATH"], db["intrinsic"]) if db.get("intrinsic") else None)
+        classification = read_classification(os.path.join(config["DATABASE_PATH"], db["classification"])) \
+            if db.get("classification") else {}
         DB_OUTPUT = os.path.join(OUTPUT_PATH, db_name)
         CSV_PATH = os.path.join(DB_OUTPUT, "csv_samples")
         NOT_COMPLETE_PATH = os.path.join(DB_OUTPUT, "not_complete")
@@ -294,7 +344,7 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
                     return
             hits = parse_report(report)
             if db_name == "card":
-                complete, not_complete = card_rows(hits, annotations, intrinsic, valid_flags)
+                complete, not_complete = card_rows(hits, annotations, intrinsic, valid_flags, classification)
                 header, decimal_comma = CARD_HEADER, False
             else:
                 complete, not_complete = resfinder_rows(hits, annotations, intrinsic, valid_flags)

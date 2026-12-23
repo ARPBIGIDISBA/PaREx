@@ -13,7 +13,8 @@
             "enabled": true,
             "path": "ariba/card",
             "options": [],
-            "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"
+            "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt",
+            "classification": "ariba/card/CLASSIFICATION_PAER_CARD.tsv"
         }
     }
 }
