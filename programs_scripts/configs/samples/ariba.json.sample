@@ -7,12 +7,14 @@
         "resfinder": {
             "enabled": true,
             "path": "resfinder",
+            "source": "/path/to/Programs/resfinder/db_resfinder",
             "options": [],
             "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt"
         },
         "card": {
             "enabled": true,
             "path": "card",
+            "source": "https://card.mcmaster.ca/download/0/broadstreet-v4.0.2.tar.bz2",
             "options": [],
             "intrinsic": "resfinder/INTRINSIC_PAER_GENES.txt",
             "classification": "ariba/card/CLASSIFICATION_PAER_CARD.tsv"

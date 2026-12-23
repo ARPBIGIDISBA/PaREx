@@ -6,6 +6,9 @@ Build the ARIBA reference databases used by ariba_run.py from a pinned source:
 
     python ariba_prepare_db.py resfinder <resfinder_db dir> <out dir>
     python ariba_prepare_db.py card <card.json> <out dir>
+    python ariba_prepare_db.py card https://card.mcmaster.ca/download/0/broadstreet-v4.0.2.tar.bz2 <out dir>
+
+ariba_run builds a missing database by itself (ensure_database) from the "source" of ariba.json.
 
 Each <out dir> gets:
     refs.fa / refs.tsv    ARIBA input (sanitised ids, metadata: coding, presence/absence)
@@ -23,6 +26,8 @@ import shutil
 import argparse
 import logging
 import datetime
+import tarfile
+import urllib.request
 
 logger = logging.getLogger(__name__)
 script_directory = os.path.dirname(os.path.abspath(__file__))
@@ -135,7 +140,55 @@ def card_version(card_json):
         return json.load(f).get("_version", "unknown")
 
 
-def build(db, source, out_dir, ariba_cmd=("ariba",), prepareref_options=(), prepareref=True):
+def fetch_card(url, work_dir):
+    """Download a CARD data release (tar.bz2, pin the version in the url) and extract only card.json."""
+    os.makedirs(work_dir, exist_ok=True)
+    archive = os.path.join(work_dir, "card_data.tar.bz2")
+    card_json = os.path.join(work_dir, "card.json")
+    logger.info("Downloading CARD from %s", url)
+    urllib.request.urlretrieve(url, archive)
+    with tarfile.open(archive, "r:bz2") as tar:
+        member = next((m for m in tar.getmembers() if m.isfile() and os.path.basename(m.name) == "card.json"), None)
+        if member is None:
+            raise ValueError(f"No card.json in {url}")
+        with tar.extractfile(member) as src, open(card_json, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    os.remove(archive)
+    return card_json
+
+
+def ensure_database(db, source, out_dir, ariba_cmd=("ariba",)):
+    """True if out_dir has an ARIBA database; if not, build it from source (directory, card.json or CARD url).
+    Built in <out_dir>.building and renamed at the end, so an interrupted build is never taken as done."""
+    if os.path.isdir(os.path.join(out_dir, "ariba_db")):
+        return True
+    if not source:
+        logger.error("ARIBA database %s not found in %s and no \"source\" in ariba.json to build it", db, out_dir)
+        return False
+    building = out_dir.rstrip(os.sep) + ".building"
+    shutil.rmtree(building, ignore_errors=True)
+    logger.info("ARIBA database %s not found in %s: building it from %s (only the first time)", db, out_dir, source)
+    try:
+        label = source
+        if source.startswith(("http://", "https://")):
+            if db != "card":
+                raise ValueError(f"Only CARD can be downloaded, {db} needs a local source")
+            source = fetch_card(source, os.path.join(building, "source"))   # kept: rebuild without downloading
+        ok = build(db, source, building, ariba_cmd=ariba_cmd, source_label=label)
+    except Exception as e:
+        logger.error("Could not build the ARIBA database %s: %s", db, e)
+        ok = False
+    if not ok:
+        shutil.rmtree(building, ignore_errors=True)
+        return False
+    shutil.rmtree(out_dir, ignore_errors=True)
+    os.makedirs(os.path.dirname(out_dir.rstrip(os.sep)) or ".", exist_ok=True)
+    os.rename(building, out_dir)
+    logger.info("ARIBA database %s ready in %s", db, out_dir)
+    return True
+
+
+def build(db, source, out_dir, ariba_cmd=("ariba",), prepareref_options=(), prepareref=True, source_label=None):
     os.makedirs(out_dir, exist_ok=True)
     records = resfinder_records(source) if db == "resfinder" else card_records(source)
     version = resfinder_version(source) if db == "resfinder" else card_version(source)
@@ -156,7 +209,7 @@ def build(db, source, out_dir, ariba_cmd=("ariba",), prepareref_options=(), prep
     logger.info("%s: %d reference sequences written to %s", db, n, out_dir)
 
     with open(os.path.join(out_dir, "VERSION.txt"), "w") as f:
-        f.write(f"database: {db}\nsource: {os.path.abspath(source)}\nsource_version: {version}\n"
+        f.write(f"database: {db}\nsource: {source_label or os.path.abspath(source)}\nsource_version: {version}\n"
                 f"built: {datetime.date.today().isoformat()}\nreferences: {n}\n")
 
     if not prepareref:
@@ -176,12 +229,16 @@ def build(db, source, out_dir, ariba_cmd=("ariba",), prepareref_options=(), prep
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build an ARIBA database for PaREx from a pinned source.")
     parser.add_argument("database", choices=["resfinder", "card"])
-    parser.add_argument("source", help="resfinder_db directory or card.json")
+    parser.add_argument("source", help="resfinder_db directory, card.json or a CARD data url (tar.bz2)")
     parser.add_argument("out_dir", help="Output directory, e.g. <ARIBA_DATABASES_PATH>/resfinder (Programs/ariba_databases/resfinder)")
     parser.add_argument("--ariba-cmd", default="ariba", help="ARIBA command, e.g. 'docker run --rm -v ... staphb/ariba ariba'")
     parser.add_argument("--no-prepareref", action="store_true", help="Only write refs.fa/refs.tsv/annotations.tsv")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if args.source.startswith(("http://", "https://")):
+        if args.database != "card":
+            parser.error("only CARD can be downloaded")
+        args.source = fetch_card(args.source, os.path.join(args.out_dir, "source"))
     ok = build(args.database, args.source, args.out_dir, ariba_cmd=args.ariba_cmd.split(),
                prepareref=not args.no_prepareref)
     sys.exit(0 if ok else 1)

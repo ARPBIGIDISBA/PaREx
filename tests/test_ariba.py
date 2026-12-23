@@ -230,6 +230,49 @@ def test_read_intrinsic_inline_comments(tmp_path):
     assert ariba_run.read_intrinsic(str(f)) == {"MexA", "ARO:3000377"}
 
 
+def test_fetch_card_extracts_only_card_json(tmp_path):
+    import tarfile
+    src = tmp_path / "rel"
+    src.mkdir()
+    (src / "card.json").write_text('{"_version": "9.9.9"}')
+    (src / "otro.txt").write_text("x")
+    archive = tmp_path / "broadstreet.tar.bz2"
+    with tarfile.open(archive, "w:bz2") as tar:
+        tar.add(src / "card.json", arcname="./card.json")
+        tar.add(src / "otro.txt", arcname="./otro.txt")
+    out = prep.fetch_card(archive.as_uri(), str(tmp_path / "work"))
+    assert Path(out).read_text() == '{"_version": "9.9.9"}'
+    assert sorted(p.name for p in (tmp_path / "work").iterdir()) == ["card.json"]
+
+
+def test_ensure_database_builds_once(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_build(db, source, out_dir, ariba_cmd=("ariba",), source_label=None, **kw):
+        calls.append((db, source, out_dir, source_label))
+        (Path(out_dir) / "ariba_db").mkdir(parents=True)
+        return True
+    monkeypatch.setattr(prep, "build", fake_build)
+    out = tmp_path / "dbs" / "resfinder"
+    assert prep.ensure_database("resfinder", "/src/db_resfinder", str(out))
+    assert (out / "ariba_db").is_dir() and not (tmp_path / "dbs" / "resfinder.building").exists()
+    assert calls == [("resfinder", "/src/db_resfinder", str(out) + ".building", "/src/db_resfinder")]
+    assert prep.ensure_database("resfinder", "/src/db_resfinder", str(out)) and len(calls) == 1   # ya existe
+
+
+def test_ensure_database_failures_leave_nothing(tmp_path, monkeypatch):
+    out = tmp_path / "dbs" / "card"
+    assert not prep.ensure_database("card", None, str(out))                       # sin source
+    assert not prep.ensure_database("resfinder", "https://x/y.tar.bz2", str(out))  # solo CARD se descarga
+
+    def failing_build(db, source, out_dir, **kw):
+        (Path(out_dir) / "ariba_db").mkdir(parents=True)                         # prepareref a medias
+        return False
+    monkeypatch.setattr(prep, "build", failing_build)
+    assert not prep.ensure_database("card", "/src/card.json", str(out))
+    assert not out.exists() and not (tmp_path / "dbs" / "card.building").exists()
+
+
 # ------------------------------- ariba_run completo -------------------------------
 
 @pytest.fixture

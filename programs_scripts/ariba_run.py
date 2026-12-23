@@ -28,6 +28,7 @@ import pandas as pd
 from modules.general_functions import read_args, execute_command, run_parallel, threads_per_job
 from modules.general_functions import configure_logs, init_configs
 from generate_excel_run import process_resfinder_samples
+import ariba_prepare_db as prep
 
 logger = logging.getLogger(__name__)
 script_path = os.path.abspath(__file__)
@@ -315,8 +316,8 @@ def ariba_run(project_name, config=config, direct_file=None, extra_config={"forc
 
     for db_name, db in select_databases(config, extra_config.get("ariba_databases")):
         DB_PATH = os.path.join(databases_root, db["path"])
-        if not os.path.isdir(os.path.join(DB_PATH, "ariba_db")):
-            logger.error("ARIBA database %s not found in %s (build it with ariba_prepare_db.py)", db_name, DB_PATH)
+        # first run: build it from its "source" (ariba_prepare_db.py), e.g. into Programs/ariba_databases/<db>
+        if not prep.ensure_database(db_name, db.get("source"), DB_PATH, ARIBA_CMD):
             continue
         annotations = read_annotations(DB_PATH)
         intrinsic = read_intrinsic(os.path.join(config["DATABASE_PATH"], db["intrinsic"]) if db.get("intrinsic") else None)
