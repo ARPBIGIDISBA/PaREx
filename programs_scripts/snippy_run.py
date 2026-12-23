@@ -55,8 +55,9 @@ def translate_amino_acid(value, value_c=""):
         value = value.replace(key, translate)
 
     # snpEff escribe el codón de parada de dos formas, p.Gln10* y p.Gln10Ter: las dos son un stop.
-    # Ter solo se mantiene cuando abre la notación (Ter443ext, pérdida del codón de parada).
-    if value.endswith("Ter"):
+    # Ter se mantiene cuando abre la notación: Ter443ext (se pierde la parada) y Ter142Ter
+    # (stop_retained, la parada sigue ahí; snpEff le da impacto LOW y se descarta antes).
+    if value.endswith("Ter") and not value.replace("p.", "").startswith("Ter"):
         value = value[:-len("Ter")] + "Stop"
 
     try:
@@ -91,7 +92,8 @@ def translate_amino_acid(value, value_c=""):
             elif value.find("dup") > 0:
                 value = f"nt{value}"
             return [value]
-        elif value.find("?")>0 or value.find("ext")>0 or value.find("Stop")>0:
+        elif value.find("?")>0 or value.find("ext")>0 or value.find("Stop")>0 \
+                or value.replace("p.", "").startswith("Ter"):
             # Review with carla
             if value.find("extStop")>0:
                 value = value.replace("extStop", "ext")

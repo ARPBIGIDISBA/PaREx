@@ -12,6 +12,8 @@ from snippy_run import translate_amino_acid, update_dataframe
     ("p.Trp50Ter", "", ["W50Stop"]),
     ("p.Gln10Ter", "", ["Q10Stop"]),
     ("p.Gln142Ter", "", ["Q142Stop"]),
+    # p.Ter142Ter es una parada que se mantiene (stop_retained), no una parada ganada
+    ("p.Ter142Ter", "", ["Ter142Ter"]),
     ("p.Ter443ext*?", "", ["Ter443ext"]),
     ("p.Ter443ext", "", ["Ter443ext"]),
     # frameshift: se usa la notación c. (nt)
