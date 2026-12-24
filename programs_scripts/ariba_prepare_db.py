@@ -235,10 +235,11 @@ if __name__ == "__main__":
     parser.add_argument("--no-prepareref", action="store_true", help="Only write refs.fa/refs.tsv/annotations.tsv")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    if args.source.startswith(("http://", "https://")):
+    source = args.source
+    if source.startswith(("http://", "https://")):
         if args.database != "card":
             parser.error("only CARD can be downloaded")
-        args.source = fetch_card(args.source, os.path.join(args.out_dir, "source"))
-    ok = build(args.database, args.source, args.out_dir, ariba_cmd=args.ariba_cmd.split(),
-               prepareref=not args.no_prepareref)
+        source = fetch_card(source, os.path.join(args.out_dir, "source"))
+    ok = build(args.database, source, args.out_dir, ariba_cmd=args.ariba_cmd.split(),
+               prepareref=not args.no_prepareref, source_label=args.source)
     sys.exit(0 if ok else 1)

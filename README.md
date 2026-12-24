@@ -39,7 +39,7 @@ The *Pa*REx databases are hosted in a separate repository:[parex-databases](http
 
 ## Installation with Docker (Windows, macOS and Linux)
 
-The Docker image bundles *Pa*REx, Python and all third-party tools (Trimmomatic, SPAdes, ResFinder/KMA, Snippy, MLST, BLAST), so `install.sh` and the steps below are not needed. The *Pa*REx databases and your projects stay on your computer and are mounted into the container.
+The Docker image bundles *Pa*REx, Python and all third-party tools (Trimmomatic, SPAdes, ResFinder/KMA, Snippy, MLST, BLAST, ARIBA), so `install.sh` and the steps below are not needed. The *Pa*REx databases and your projects stay on your computer and are mounted into the container.
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (on Windows, with the WSL 2 backend). In *Settings → Resources*, give Docker at least 16 GB of RAM (32 GB recommended) and 4 or more CPUs; SPAdes is the most memory-hungry step.
 
@@ -75,6 +75,7 @@ Notes:
 - On Apple Silicon Macs (M1/M2/M3…) the image runs under amd64 emulation: it works, but assembly is slower.
 - The container configuration is generated from `programs_scripts/configs/samples/*.json.sample` at build time. To set threads and memory, edit `SPAdes.json.sample` (add `"-t", "8", "-m", "16"` to `SPADES_OPTIONS`) or `snippy.json.sample` (`"--cpus", "8", "--ram", "16"`) and rebuild.
 - Tests: `docker compose run --rm parex python3 -m pytest`.
+- ARIBA (CARD and ResFinder on the reads, in parallel to the usual analysis): `python3 parex.py PROJECT_NAME ariba` (`--db card` or `--db resfinder` for one database, `-j N` for samples in parallel). The image already contains ARIBA and its two databases, built at image build time from the ResFinder database of the image and from CARD at the version set by `CARD_VERSION` in `docker/Dockerfile`, so nothing is downloaded at run time. To use another CARD release, change `CARD_VERSION` and rebuild. Building the image needs access to `conda.anaconda.org` (conda-forge and bioconda channels only) and `card.mcmaster.ca`.
 
 ## Installation guide of third-party bioinformatic tools
 

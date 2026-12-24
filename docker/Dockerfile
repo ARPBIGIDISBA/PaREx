@@ -30,6 +30,9 @@ ARG POINTFINDER_DB_REF=44ce624
 ARG SNIPPY_REF=v4.6.0
 ARG MLST_REF=016df65
 ARG ANY2FASTA_REF=df3e553
+ARG MICROMAMBA_VERSION=2.10.0
+ARG ARIBA_VERSION=2.14.6
+ARG CARD_VERSION=4.0.2
 
 # Rutas sin versión (Trimmomatic/, SPAdes/) para que make_configs.py y PATH no dependan de ella.
 RUN wget -q http://www.usadellab.org/cms/uploads/supplementary/Trimmomatic/Trimmomatic-${TRIMMOMATIC_VERSION}.zip \
@@ -61,6 +64,20 @@ RUN git clone https://github.com/tseemann/snippy.git && git -C snippy checkout -
     && git clone https://github.com/tseemann/mlst.git && git -C mlst checkout -q ${MLST_REF} \
     && git clone https://github.com/tseemann/any2fasta.git && git -C any2fasta checkout -q ${ANY2FASTA_REF}
 
+# ARIBA en un entorno propio (bioconda): --no-rc --override-channels para no tocar los canales de Anaconda.
+# No se pone su bin/ en el PATH global (trae python 3.9, spades 4.0.0 y samtools 1.18, que taparían los de la
+# imagen): el envoltorio /usr/local/bin/ariba lo antepone solo para ARIBA, así "ARIBA_CMD": ["ariba"] funciona.
+RUN mkdir -p micromamba \
+    && wget -qO- https://micro.mamba.pm/api/micromamba/linux-64/${MICROMAMBA_VERSION} | tar -xj -C micromamba bin/micromamba \
+    && MAMBA_ROOT_PREFIX=${PROGRAMS}/micromamba/root micromamba/bin/micromamba create -y -q --no-rc --override-channels \
+        -p ${PROGRAMS}/ariba -c conda-forge -c bioconda ariba=${ARIBA_VERSION} \
+    && MAMBA_ROOT_PREFIX=${PROGRAMS}/micromamba/root micromamba/bin/micromamba clean -a -y -q \
+    && rm -rf micromamba ${PROGRAMS}/ariba/man ${PROGRAMS}/ariba/include ${PROGRAMS}/ariba/share/doc \
+    && find ${PROGRAMS}/ariba -name '*.a' -delete \
+    && printf '#!/bin/sh\nPATH=%s/ariba/bin:$PATH exec %s/ariba/bin/ariba "$@"\n' ${PROGRAMS} ${PROGRAMS} > /usr/local/bin/ariba \
+    && chmod +x /usr/local/bin/ariba \
+    && (cd /tmp && ariba version 2>&1 | grep -q "Everything looks OK: True")
+
 # ResFinder lee con git la versión de sus BD; el contenedor corre como el usuario del host (no root) y git
 # rechaza repos de otro dueño ("dubious ownership") -> BrokenPipeError intermitente con -j > 1.
 RUN git config --system --add safe.directory '*'
@@ -71,6 +88,7 @@ RUN { echo "UBUNTU=$(. /etc/os-release && echo $VERSION_ID)"; \
       echo "RESFINDER=${RESFINDER_REF}"; echo "KMA=${KMA_REF}"; \
       echo "RESFINDER_DB=${RESFINDER_DB_REF}"; echo "POINTFINDER_DB=${POINTFINDER_DB_REF}"; \
       echo "SNIPPY=${SNIPPY_REF}"; echo "MLST=${MLST_REF}"; echo "ANY2FASTA=${ANY2FASTA_REF}"; \
+      echo "ARIBA=${ARIBA_VERSION}"; echo "CARD=${CARD_VERSION}"; \
     } > ${PROGRAMS}/VERSIONS
 
 ENV PATH=/opt/venv/bin:${PROGRAMS}/resfinder/kma:${PROGRAMS}/snippy/bin:${PROGRAMS}/mlst/bin:${PROGRAMS}/any2fasta:${PROGRAMS}/SPAdes/bin:${PATH} \
@@ -98,6 +116,17 @@ RUN snippy --check && mlst --check && spades.py --version \
     && kma -v && blastn -version \
     && pip freeze > ${PROGRAMS}/VERSIONS.pip && blastn -version | head -1 >> ${PROGRAMS}/VERSIONS \
     && samtools --version | head -1 >> ${PROGRAMS}/VERSIONS
+
+# Bases de ARIBA construidas en la imagen (resfinder desde db_resfinder de arriba, CARD fijada por CARD_VERSION):
+# PaREX-databases se monta en solo lectura y así el contenedor no necesita escribir ni bajar nada al ejecutar.
+# Solo se copian los dos ficheros que hacen falta, para no reconstruirlas con cada cambio del código.
+COPY programs_scripts/ariba_prepare_db.py /tmp/ariba_prep/
+COPY programs_scripts/modules/general_functions.py /tmp/ariba_prep/modules/
+RUN cd /tmp/ariba_prep \
+    && python3 ariba_prepare_db.py resfinder ${PROGRAMS}/resfinder/db_resfinder ${PROGRAMS}/ariba_databases/resfinder \
+    && python3 ariba_prepare_db.py card https://card.mcmaster.ca/download/0/broadstreet-v${CARD_VERSION}.tar.bz2 \
+        ${PROGRAMS}/ariba_databases/card \
+    && rm -rf /tmp/ariba_prep ${PROGRAMS}/ariba_databases/card/source
 
 WORKDIR /opt/parex
 COPY . .

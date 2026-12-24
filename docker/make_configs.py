@@ -12,6 +12,8 @@ OVERRIDES = {
     "RESFINDER_PATH": f"{PROGRAMS}/resfinder/src/resfinder",
     "SNIPPY_PATH": f"{PROGRAMS}/snippy/bin/snippy",
     "MLST_PATH": f"{PROGRAMS}/mlst/bin/mlst",
+    "ARIBA_CMD": ["ariba"],
+    "ARIBA_DATABASES_PATH": f"{PROGRAMS}/ariba_databases",
 }
 
 configs = Path(__file__).resolve().parent.parent / "programs_scripts" / "configs"
